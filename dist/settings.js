@@ -25,11 +25,13 @@ function isCompactThreshold(value) {
         value <= COMPACT_THRESHOLD_MAX);
 }
 function isThemeName(value) {
-    return typeof value === 'string' && THEME_NAMES.includes(value);
+    return typeof value === 'string'
+        && (THEME_NAMES.includes(value) || value === 'custom');
 }
 export const DEFAULT_SETTINGS = {
     animations: true,
     mouseClicks: true,
+    expandThinking: false,
     variant: DEFAULT_VARIANT,
     approvalMode: 'manual',
     compactThreshold: COMPACT_THRESHOLD_DEFAULT,
@@ -101,6 +103,7 @@ export function loadSettings() {
         return {
             animations: parsed.animations !== false,
             mouseClicks: parsed.mouseClicks !== false,
+            expandThinking: parsed.expandThinking === true,
             variant: VARIANTS.some((item) => item.id === parsed.variant)
                 ? parsed.variant
                 : DEFAULT_VARIANT,

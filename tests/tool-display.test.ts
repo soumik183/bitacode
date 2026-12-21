@@ -64,7 +64,7 @@ const CASES: Array<[string, Args, string]> = [
   [
     'todo_write',
     { todos: [{ id: '1', content: 'a', status: 'pending' }], from_hint: 'delete' },
-    'Todo delete · 1 items',
+    'Todo delete · 1 item',
   ],
   ['git_status', { short: true }, 'Git status · short'],
   ['git_diff', { staged: true }, 'Git diff · staged'],
@@ -137,7 +137,7 @@ test('every registered tool gets a friendly, non-empty title', async () => {
 test('existing formatToolActivity / formatSubAgentActivity behavior is unchanged', () => {
   assert.equal(formatToolActivity('read_file', { file_path: 'src/a.ts' }), 'read_file src/a.ts');
   assert.equal(formatToolActivity('bash', { command: 'npm run build test' }), 'bash npm run build...');
-  assert.equal(formatToolActivity('todo_write', { todos: [1, 2, 3] }), 'todo_write 3 task(s)');
+  assert.equal(formatToolActivity('todo_write', { todos: [1, 2, 3] }), 'todo_write 3 tasks');
   assert.equal(formatToolActivity('unknown', { foo: 'bar' }), 'unknown bar');
   assert.equal(formatToolActivity('read_file'), 'read_file');
   assert.equal(formatToolActivity('webfetch', { url: 'not a url' }), 'webfetch not a url');

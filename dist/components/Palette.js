@@ -113,8 +113,16 @@ export const PaletteHint = ({ hint }) => {
  */
 export const Palette = ({ title, items, selected, hint, maxVisible, query, emptyLabel = 'All commands', columns, }) => {
     const theme = useTheme();
-    if (items.length === 0)
-        return null;
+    if (items.length === 0) {
+        // Filtering to nothing must say so — silently vanishing makes Enter
+        // submit the gibberish query as a command.
+        const emptyNeedle = (query ?? '').trim();
+        // Multi-word queries (e.g. `/find some text`) are prompts/searches, not
+        // palette filters — stay out of their way entirely.
+        if (!emptyNeedle || /\s/.test(emptyNeedle))
+            return null;
+        return (_jsx(Box, { flexDirection: "column", width: "100%", paddingX: 1, children: _jsx(Text, { color: theme.dim, wrap: "truncate-end", children: `No matches for "${emptyNeedle}"` }) }));
+    }
     // A name like /session is not worth abbreviating: drop the prose instead.
     // The card loses 4 columns to borders/padding, so require that much more room.
     const showDescriptions = (Number.isFinite(columns) ? Number(columns) : 80) >= 48;

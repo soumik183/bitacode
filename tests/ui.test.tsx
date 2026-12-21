@@ -1048,7 +1048,7 @@ async function openThemeFromSettings(app: ReturnType<typeof renderApp>): Promise
   app.stdin.write('\x1c'); // ctrl+, opens settings
   await waitForFrameText(app, 'Approval mode');
   await new Promise((resolve) => setImmediate(resolve));
-  for (const marker of ['› Mouse click thinking', '› Approval mode', '› Theme']) {
+  for (const marker of ['› Mouse click thinking', '› Expand thinking while working', '› Approval mode', '› Theme']) {
     assert.ok(await pressOnce(app, '\x1b[B', (f) => f.includes(marker)), `${marker} selected`);
   }
   // Enter must be sent once: a second press would select the highlighted

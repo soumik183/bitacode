@@ -30,7 +30,7 @@ test('every shortcut item is well formed', () => {
 test('catalogue covers the README keyboard shortcuts', () => {
   const keys = items().map((item) => item.keys);
   const labels = items().map((item) => item.label);
-  for (const key of ['n', 's', 'q', 'm', 'p', 'v', 't', 'k / l', 'Tab', 'Esc', '@', '↑/↓', 'Ctrl+C', 'Ctrl+R', 'Ctrl+T']) {
+  for (const key of ['Ctrl+N', 'Ctrl+S', 'Ctrl+Q', 'Alt+M', 'Ctrl+P', 'Ctrl+V', 'Ctrl+K / Ctrl+L', 'Tab', 'Esc', '@', '↑/↓', 'Ctrl+C', 'Ctrl+R', 'Ctrl+T']) {
     assert.ok(keys.includes(key), `missing key ${key}`);
   }
   for (const label of ['New session', 'Open sessions', 'Switch model', 'Save and exit', 'Scroll transcript', 'Abort the turn or close a prompt']) {
@@ -93,11 +93,11 @@ test('malformed keybind overrides are ignored', () => {
     subagents: {},
   } as unknown as Record<string, string>);
   const text = flat(lines);
-  assert.match(text, /h or \/\s+Help · shortcuts/);
-  assert.match(text, /^\s*m\s+Switch model/m);
-  assert.match(text, /^\s*p\s+Switch provider/m);
-  assert.match(text, /^\s*,\s+Open settings/m);
-  assert.match(text, /^\s*g\s+Open the sub-agent list/m);
+  assert.match(text, /Alt\+H or \/\s+Help · shortcuts/);
+  assert.match(text, /^\s*Alt\+M\s+Switch model/m);
+  assert.match(text, /^\s*Ctrl\+P\s+Switch provider/m);
+  assert.match(text, /^\s*Ctrl\+,\s+Open settings/m);
+  assert.match(text, /^\s*Ctrl\+G\s+Open the sub-agent list/m);
 });
 
 test('malformed widths and keybind maps never throw', () => {

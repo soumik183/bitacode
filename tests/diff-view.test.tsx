@@ -22,7 +22,7 @@ test('multi-file entries render a per-file header and share aligned gutters', ()
   assert.match(frame, /- oldA/);
   assert.match(frame, /- oldB/);
   // The header carries every path and the combined +N -M counts.
-  assert.match(frame, /Edited 2 files {2}src\/a\.ts, src\/b\.ts/);
+  assert.match(frame, /Edited 2 files {2}\+2 {2}-2 {2}src\/a\.ts, src\/b\.ts/);
   assert.match(frame, /\+2/);
   assert.match(frame, /-2/);
 

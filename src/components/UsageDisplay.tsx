@@ -120,7 +120,7 @@ export const UsageDisplay: React.FC<UsageDisplayProps> = ({
     ? `${formatTokenCount(usedTokens)} (${Math.min(100, (usedTokens / windowSize) * 100).toFixed(0)}%)`
     : usage
       ? `${usage.contextPercent.toFixed(0)}%`
-      : '0%';
+      : '—';
   const show = (segment: StatusLineItem) => segments.includes(segment);
   // One combined row per side keeps the footer a single line; a segment is
   // joined only when it is enabled so hidden items leave no stray separators.

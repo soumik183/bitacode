@@ -16,7 +16,7 @@ const DEFAULT_KEYS = Object.freeze({
     help: '?',
     abort: 'Esc',
     scroll: '↑/↓',
-    queue: 'Tab',
+    queue: 'Enter',
     close: 'Esc',
     move: '↑/↓',
     select: 'Enter',

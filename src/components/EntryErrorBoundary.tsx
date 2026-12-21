@@ -15,6 +15,8 @@ const Fallback: React.FC = () => {
 
 interface Props {
   children: React.ReactNode;
+  /** When this changes, a failed boundary retries its (new) children. */
+  resetKey?: string;
 }
 
 interface State {
@@ -30,6 +32,12 @@ export class EntryErrorBoundary extends React.Component<Props, State> {
 
   static getDerivedStateFromError(): State {
     return { failed: true };
+  }
+
+  componentDidUpdate(prevProps: Props): void {
+    if (this.state.failed && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ failed: false });
+    }
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {

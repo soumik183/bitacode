@@ -81,10 +81,12 @@ export const ShellView: React.FC<ShellViewProps> = ({
         <TokenText tokens={commandTokens} baseColor={theme.text} baseBold />
       </Text>
 
+      {/* Per-line truncation in both modes: wrap="wrap" let 120 "lines"
+          paint several times that many physical rows and blow the budget. */}
       {!hasOutput ? (
         <Text color={theme.dim}>{'  (no output)'}</Text>
       ) : (
-        <Text color={isError ? theme.error : theme.muted} wrap={expanded ? 'wrap' : 'truncate-end'}>
+        <Text color={isError ? theme.error : theme.muted} wrap="truncate-end">
           {shown.join('\n')}
         </Text>
       )}

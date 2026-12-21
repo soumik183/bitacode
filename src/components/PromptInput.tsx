@@ -91,6 +91,20 @@ export function wrapPromptLines(points: string[], width: number): PromptLine[] {
   return lines;
 }
 
+/** Offset of the start of the hard line (`\n`-delimited) containing `at`. */
+export function lineStartOf(points: string[], at: number): number {
+  let i = Math.min(Math.max(at, 0), points.length);
+  while (i > 0 && points[i - 1] !== '\n') i--;
+  return i;
+}
+
+/** Offset of the end of the hard line containing `at` (before its `\n`). */
+export function lineEndOf(points: string[], at: number): number {
+  let i = Math.min(Math.max(at, 0), points.length);
+  while (i < points.length && points[i] !== '\n') i++;
+  return i;
+}
+
 /** Index of the visible row that contains `cursor` (or the row it ends on). */
 export function lineIndexForCursor(lines: PromptLine[], cursor: number): number {
   for (let i = 0; i < lines.length; i++) {
@@ -386,19 +400,21 @@ export const PromptInput: React.FC<PromptInputProps> = ({
             applyEdit(at, at, newlineWithIndent());
             return;
           }
-          case 'a':
-            offsetRef.current = 0;
-            setCursor(0);
-            return;
-          case 'e': {
-            const end = pointsRef.current.length;
-            offsetRef.current = end;
-            setCursor(end);
+          case 'a': {
+            // Line-aware: start of the current hard line, not the whole draft.
+            // Ctrl+E / Ctrl+K belong to App (collapse cards / clear input), so
+            // they deliberately have no branch here — Ink fires both handlers.
+            const start = lineStartOf(pointsRef.current, offsetRef.current);
+            offsetRef.current = start;
+            setCursor(start);
             return;
           }
-          case 'u':
-            applyEdit(0, pointsRef.current.length, '');
+          case 'u': {
+            const start = lineStartOf(pointsRef.current, offsetRef.current);
+            const end = lineEndOf(pointsRef.current, offsetRef.current);
+            applyEdit(start, end, '');
             return;
+          }
           case 'w': {
             const at = offsetRef.current;
             applyEdit(wordStartBefore(at), at, '');
@@ -409,13 +425,14 @@ export const PromptInput: React.FC<PromptInputProps> = ({
             if (at < pointsRef.current.length) applyEdit(at, at + 1, '');
             return;
           }
-          case 'k':
-            applyEdit(offsetRef.current, pointsRef.current.length, '');
-            return;
           default:
             return;
         }
       }
+      // shortcut: Ink blanks `input` for both \x7f (the usual Backspace byte)
+      // and ESC[3~ (real Delete), so they are indistinguishable here. Treat
+      // key.delete as backward — Backspace must work on every terminal;
+      // forward-delete needs a raw stdin listener to tell the two apart.
       if (key.backspace || key.delete) {
         const at = offsetRef.current;
         if (at === 0) return;
@@ -437,6 +454,16 @@ export const PromptInput: React.FC<PromptInputProps> = ({
           else index = Math.min(count - 1, index + page);
           return { ...prev, index };
         });
+        return;
+      }
+      // Home/End move the caret within the current line (popup case handled
+      // above). App no longer scrolls the transcript for them.
+      if (key.home || key.end) {
+        const target = key.home
+          ? lineStartOf(pointsRef.current, offsetRef.current)
+          : lineEndOf(pointsRef.current, offsetRef.current);
+        offsetRef.current = target;
+        setCursor(target);
         return;
       }
       // Up/down: walk prompt history on a single-row draft, otherwise move the

@@ -42,7 +42,7 @@ const DEFAULT_KEYS: Readonly<Record<HintAction, string>> = Object.freeze({
   help: '?',
   abort: 'Esc',
   scroll: '↑/↓',
-  queue: 'Tab',
+  queue: 'Enter',
   close: 'Esc',
   move: '↑/↓',
   select: 'Enter',

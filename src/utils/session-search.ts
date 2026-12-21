@@ -70,6 +70,7 @@ function normalizeWhitespace(text: string): string {
 
 /** Keep control characters out of snippets without losing their existence. */
 function escapeControlChars(text: string): string {
+  // eslint-disable-next-line no-control-regex -- matching control chars is the point of this sanitizer
   return text.replace(/[\u0000-\u001F\u007F-\u009F]/g, (char) => {
     const code = char.charCodeAt(0);
     return code <= 0xff

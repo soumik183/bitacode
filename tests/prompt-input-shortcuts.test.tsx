@@ -72,18 +72,19 @@ test('ctrl+a and meta+a move the cursor to the start of the input', async () => 
   assert.equal(meta.value(), 'X漢😀b');
 });
 
-test('ctrl+e and meta+e move the cursor to the end of the input', async () => {
+test('ctrl+e and meta+e are owned by App (collapse cards), not the composer', async () => {
   const ctrl = valueHarness('abcdef');
   const c = render(<ctrl.Harness />);
   await settle();
-  await press(c.stdin, c.lastFrame, LEFT, LEFT, LEFT, LEFT, LEFT, LEFT, CTRL.e, 'X');
-  assert.equal(ctrl.value(), 'abcdefX');
+  await press(c.stdin, c.lastFrame, LEFT, LEFT, LEFT, CTRL.e, 'X');
+  // Caret stayed mid-text: X inserts where the arrows left it.
+  assert.equal(ctrl.value(), 'abcXdef');
 
   const meta = valueHarness('漢😀b');
   const m = render(<meta.Harness />);
   await settle();
-  await press(m.stdin, m.lastFrame, LEFT, LEFT, LEFT, META.e, 'X');
-  assert.equal(meta.value(), '漢😀bX');
+  await press(m.stdin, m.lastFrame, LEFT, LEFT, META.e, 'X');
+  assert.equal(meta.value(), '漢X😀b');
 });
 
 test('ctrl+u and meta+u clear the whole input and reset the cursor', async () => {
@@ -153,18 +154,18 @@ test('ctrl+d and meta+d delete the character at the cursor without inserting', a
   assert.equal(meta.value(), 'ab');
 });
 
-test('ctrl+k and meta+k delete from the cursor to the end', async () => {
+test('ctrl+k and meta+k are owned by App (clear input), not kill-to-end', async () => {
   const ctrl = valueHarness('abcdef');
   const c = render(<ctrl.Harness />);
   await settle();
   await press(c.stdin, c.lastFrame, LEFT, LEFT, LEFT, CTRL.k);
-  assert.equal(ctrl.value(), 'abc');
+  assert.equal(ctrl.value(), 'abcdef');
 
   const meta = valueHarness('漢😀bcd');
   const m = render(<meta.Harness />);
   await settle();
   await press(m.stdin, m.lastFrame, LEFT, LEFT, LEFT, META.k);
-  assert.equal(meta.value(), '漢😀');
+  assert.equal(meta.value(), '漢😀bcd');
 });
 
 test('control shortcuts never leak control characters into the value', async () => {

@@ -475,11 +475,11 @@ test('sessions command reports empty stores and bad usage without throwing', asy
     assert.match(lines.join('\n'), /No saved sessions/);
 
     lines.length = 0;
-    await runSessionsCommand(['show'], { write });
+    await runSessionsCommand(['show'], { write, err: write });
     assert.match(lines.join('\n'), /Usage: bitacode sessions show/);
 
     lines.length = 0;
-    await runSessionsCommand(['bogus'], { write });
+    await runSessionsCommand(['bogus'], { write, err: write });
     assert.match(lines.join('\n'), /Unknown sessions subcommand/);
   });
 });

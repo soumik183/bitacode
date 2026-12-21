@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import { loadSettings } from '../settings.js';
+import { loadSettings, saveSettings } from '../settings.js';
 import { describeRuleSet, evaluatePermission, matchRules, mergeRuleSets, parseRuleSet, } from '../utils/permission-rules.js';
 import { canonicalProjectPath, isProjectTrusted, listTrustedProjects, trustProject, untrustProject, } from '../utils/project-trust.js';
 function projectRulesPath(cwd) {
@@ -55,12 +55,13 @@ function buildTestCall(tool, argument, cwd) {
 export function runPermissionsCommand(args, options = {}) {
     const cwd = options.cwd ?? process.cwd();
     const write = options.write ?? ((line) => process.stdout.write(`${line}\n`));
+    const err = options.err ?? ((line) => process.stderr.write(`${line}\n`));
     const sub = (args[0] ?? 'show').toLowerCase();
     switch (sub) {
         case 'test': {
             const tool = args[1]?.trim();
             if (!tool) {
-                write('Usage: bitacode permissions test <tool> [argument]');
+                err('Usage: bitacode permissions test <tool> [argument]');
                 return 1;
             }
             const argument = args.slice(2).join(' ').trim();
@@ -136,8 +137,32 @@ export function runPermissionsCommand(args, options = {}) {
             }
             return 0;
         }
-        case 'show':
-        default: {
+        case 'allow':
+        case 'deny':
+        case 'ask': {
+            // Persist a rule into settings so the approval prompt stops re-asking
+            // for the same tool/command on every launch.
+            const tool = args[1]?.trim();
+            if (!tool) {
+                err(`Usage: bitacode permissions ${sub} <tool> [argument]`);
+                return 1;
+            }
+            const argument = args.slice(2).join(' ').trim();
+            const raw = argument ? `${tool}(${argument})` : tool;
+            const settings = loadSettings();
+            const current = settings.permissions ?? { allow: [], ask: [], deny: [] };
+            const bucket = sub;
+            const bucketList = current[bucket] ?? [];
+            if (!bucketList.includes(raw)) {
+                saveSettings({ ...settings, permissions: { ...current, [bucket]: [...bucketList, raw] } });
+            }
+            if (options.json)
+                write(JSON.stringify({ [bucket]: raw, rule: raw }));
+            else
+                write(`Added ${bucket} rule: ${raw}`);
+            return 0;
+        }
+        case 'show': {
             const { rules, projectLoaded, projectError } = loadEffectiveRules(cwd);
             if (options.json) {
                 write(JSON.stringify({
@@ -158,6 +183,11 @@ export function runPermissionsCommand(args, options = {}) {
             for (const line of describeRuleSet(rules))
                 write(line);
             return 0;
+        }
+        default: {
+            err(`Unknown permissions action: ${sub}`);
+            err('Usage: bitacode permissions [show|trust [dir]|untrust [dir]|list|allow <tool> [argument]|deny <tool> [argument]|ask <tool> [argument]|test <tool> [argument]]');
+            return 1;
         }
     }
 }

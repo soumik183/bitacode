@@ -31,6 +31,7 @@ import {
 export interface SessionsCommandOptions {
   json?: boolean;
   write?: (line: string) => void;
+  err?: (line: string) => void;
   limit?: number;
 }
 
@@ -50,6 +51,7 @@ function flagNumber(args: string[], name: string): number | undefined {
 
 export async function runSessionsCommand(args: string[], options: SessionsCommandOptions = {}): Promise<number> {
   const write = options.write ?? ((line: string) => process.stdout.write(`${line}\n`));
+  const err = options.err ?? ((line: string) => process.stderr.write(`${line}\n`));
   const sub = (args[0] ?? 'list').toLowerCase();
   const id = args[1];
 
@@ -77,12 +79,12 @@ export async function runSessionsCommand(args: string[], options: SessionsComman
     }
     case 'show': {
       if (!id) {
-        write('Usage: bitacode sessions show <id>');
+        err('Usage: bitacode sessions show <id>');
         return 1;
       }
       const session = await loadSession(id);
       if (!session) {
-        write(`Session not found: ${id}`);
+        err(`Session not found: ${id}`);
         return 1;
       }
       if (options.json) {
@@ -107,7 +109,7 @@ export async function runSessionsCommand(args: string[], options: SessionsComman
     }
     case 'replay': {
       if (!id) {
-        write('Usage: bitacode sessions replay <id>');
+        err('Usage: bitacode sessions replay <id>');
         return 1;
       }
       const { lines } = readJournal(id);
@@ -160,13 +162,13 @@ export async function runSessionsCommand(args: string[], options: SessionsComman
     }
     case 'fork': {
       if (!id) {
-        write('Usage: bitacode sessions fork <id> [title]');
+        err('Usage: bitacode sessions fork <id> [title]');
         return 1;
       }
       const title = args.slice(2).join(' ').trim() || undefined;
       const fork = await forkSession(id, title);
       if (!fork) {
-        write(`Session not found: ${id}`);
+        err(`Session not found: ${id}`);
         return 1;
       }
       if (options.json) {
@@ -179,11 +181,11 @@ export async function runSessionsCommand(args: string[], options: SessionsComman
     case 'rename': {
       const title = args.slice(2).join(' ').trim();
       if (!id || !title) {
-        write('Usage: bitacode sessions rename <id> <title...>');
+        err('Usage: bitacode sessions rename <id> <title...>');
         return 1;
       }
       if (!(await renameSession(id, title))) {
-        write(`Session not found: ${id}`);
+        err(`Session not found: ${id}`);
         return 1;
       }
       if (options.json) write(JSON.stringify({ id, title }));
@@ -192,17 +194,17 @@ export async function runSessionsCommand(args: string[], options: SessionsComman
     }
     case 'pin': {
       if (!id) {
-        write('Usage: bitacode sessions pin <id> [on|off]');
+        err('Usage: bitacode sessions pin <id> [on|off]');
         return 1;
       }
       const state = (args[2] ?? 'on').toLowerCase();
       if (state !== 'on' && state !== 'off') {
-        write('Usage: bitacode sessions pin <id> [on|off]');
+        err('Usage: bitacode sessions pin <id> [on|off]');
         return 1;
       }
       const pinned = state === 'on';
       if (!(await setSessionPinned(id, pinned))) {
-        write(`Session not found: ${id}`);
+        err(`Session not found: ${id}`);
         return 1;
       }
       if (options.json) write(JSON.stringify({ id, pinned }));
@@ -217,7 +219,7 @@ export async function runSessionsCommand(args: string[], options: SessionsComman
       }
       const archived = sub === 'archive';
       if (!(await setSessionArchived(id, archived))) {
-        write(`Session not found: ${id}`);
+        err(`Session not found: ${id}`);
         return 1;
       }
       if (options.json) write(JSON.stringify({ id, archived }));
@@ -227,12 +229,12 @@ export async function runSessionsCommand(args: string[], options: SessionsComman
     case 'delete':
     case 'rm': {
       if (!id) {
-        write('Usage: bitacode sessions delete <id>');
+        err('Usage: bitacode sessions delete <id>');
         return 1;
       }
       const removed = await deleteSession(id);
       if (!removed) {
-        write(`Session not found: ${id}`);
+        err(`Session not found: ${id}`);
         return 1;
       }
       if (options.json) write(JSON.stringify({ id, deleted: true }));
@@ -241,18 +243,18 @@ export async function runSessionsCommand(args: string[], options: SessionsComman
     }
     case 'prune': {
       if (!id) {
-        write('Usage: bitacode sessions prune <id> [--keep-turns N] [--max-bytes N]');
+        err('Usage: bitacode sessions prune <id> [--keep-turns N] [--max-bytes N]');
         return 1;
       }
       const session = await loadSession(id);
       if (!session) {
-        write(`Session not found: ${id}`);
+        err(`Session not found: ${id}`);
         return 1;
       }
       const keepTurns = flagNumber(args, '--keep-turns');
       const maxBytes = flagNumber(args, '--max-bytes');
       if (keepTurns === undefined && maxBytes === undefined) {
-        write('Usage: bitacode sessions prune <id> [--keep-turns N] [--max-bytes N]');
+        err('Usage: bitacode sessions prune <id> [--keep-turns N] [--max-bytes N]');
         return 1;
       }
       const pruned = pruneSession(session, {
@@ -273,7 +275,7 @@ export async function runSessionsCommand(args: string[], options: SessionsComman
     }
     case 'export': {
       if (!id) {
-        write('Usage: bitacode sessions export <id> [md|txt|json] [--out <file>]');
+        err('Usage: bitacode sessions export <id> [md|txt|json] [--out <file>]');
         return 1;
       }
       const rest = args.slice(2);
@@ -284,13 +286,13 @@ export async function runSessionsCommand(args: string[], options: SessionsComman
         if (token === '--out') {
           outFile = rest[++i];
           if (!outFile) {
-            write('Usage: bitacode sessions export <id> [md|txt|json] [--out <file>]');
+            err('Usage: bitacode sessions export <id> [md|txt|json] [--out <file>]');
             return 1;
           }
         } else if (token.startsWith('--out=')) {
           outFile = token.slice('--out='.length);
           if (!outFile) {
-            write('Usage: bitacode sessions export <id> [md|txt|json] [--out <file>]');
+            err('Usage: bitacode sessions export <id> [md|txt|json] [--out <file>]');
             return 1;
           }
         } else {
@@ -299,13 +301,13 @@ export async function runSessionsCommand(args: string[], options: SessionsComman
       }
       const format = (formatTokens[0] ?? 'md').toLowerCase();
       if (format !== 'md' && format !== 'txt' && format !== 'json') {
-        write(`Unknown export format: ${format}`);
-        write('Usage: bitacode sessions export <id> [md|txt|json] [--out <file>]');
+        err(`Unknown export format: ${format}`);
+        err('Usage: bitacode sessions export <id> [md|txt|json] [--out <file>]');
         return 1;
       }
       const content = await exportSession(id, format);
       if (content === null) {
-        write(`Session not found: ${id}`);
+        err(`Session not found: ${id}`);
         return 1;
       }
       if (outFile) {
@@ -323,8 +325,8 @@ export async function runSessionsCommand(args: string[], options: SessionsComman
       return 0;
     }
     default:
-      write(`Unknown sessions subcommand: ${sub}`);
-      write('Usage: bitacode sessions [list [--all]|show <id>|replay <id>|stats [id]|journal|fork <id> [title]|rename <id> <title...>|pin <id> [on|off]|archive <id>|unarchive <id>|delete <id>|prune <id> [--keep-turns N] [--max-bytes N]|export <id> [md|txt|json] [--out <file>]]');
+      err(`Unknown sessions subcommand: ${sub}`);
+      err('Usage: bitacode sessions [list [--all]|show <id>|replay <id>|stats [id]|journal|fork <id> [title]|rename <id> <title...>|pin <id> [on|off]|archive <id>|unarchive <id>|delete <id>|prune <id> [--keep-turns N] [--max-bytes N]|export <id> [md|txt|json] [--out <file>]]');
       return 1;
   }
 }

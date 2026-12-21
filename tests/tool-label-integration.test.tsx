@@ -17,7 +17,7 @@ function frame(name: string, args: unknown, result: string): string {
 
 test('transcript shows a friendly tool title and hint, not raw snake_case', () => {
   assert.match(frame('search_files', { search_term: 'bug' }, '1 match'), /▶ Search files · "bug"/);
-  assert.match(frame('todo_write', { todos: [{ content: 'a', status: 'pending' }] }, 'ok'), /▶ Todo add · 1 items/);
+  assert.match(frame('todo_write', { todos: [{ content: 'a', status: 'pending' }] }, 'ok'), /▶ Todo add · 1 item:/);
   assert.match(frame('mcp__github__list_issues', { x: 'y' }, '[]'), /▶ MCP tool · list_issues/);
   assert.match(frame('git_commit', { message: 'fix: label' }, 'ok'), /▶ Git commit · fix: label/);
   const all = frame('search_files', { search_term: 'bug' }, '1 match');

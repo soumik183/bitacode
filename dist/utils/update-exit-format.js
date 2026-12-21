@@ -18,6 +18,7 @@ function rgb(hex) {
 /** Letter-spaced display type, matching the session card's treatment. */
 const BANNER = 'U P D A T E   I N S T A L L E D';
 function clean(value) {
+    // eslint-disable-next-line no-control-regex -- matching control chars is the point of this sanitizer
     return String(value ?? '').replace(/[\x00-\x1f\x7f]/g, '').trim();
 }
 /**

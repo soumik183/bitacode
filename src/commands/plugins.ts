@@ -20,6 +20,7 @@ export interface PluginsCommandOptions {
   cwd?: string;
   json?: boolean;
   write?: (line: string) => void;
+  err?: (line: string) => void;
   /** Override the registry file for tests. */
   registryFile?: string;
   userDir?: string;
@@ -55,6 +56,7 @@ function findPlugin(plugins: readonly PluginDescriptor[], name: string | undefin
 export function runPluginsCommand(args: string[], options: PluginsCommandOptions = {}): number {
   const cwd = options.cwd ?? process.cwd();
   const write = options.write ?? ((line: string) => process.stdout.write(`${line}\n`));
+  const fail = options.err ?? ((line: string) => process.stderr.write(`${line}\n`));
   const sub = (args[0] ?? 'list').toLowerCase();
   const name = args[1];
 
@@ -62,7 +64,7 @@ export function runPluginsCommand(args: string[], options: PluginsCommandOptions
   try {
     registry = readPluginRegistry(options.registryFile);
   } catch (err) {
-    write(`Could not read plugin registry: ${String(err instanceof Error ? err.message : err)}`);
+    fail(`Could not read plugin registry: ${String(err instanceof Error ? err.message : err)}`);
     return 1;
   }
   const discovery = discoverPlugins({
@@ -76,18 +78,18 @@ export function runPluginsCommand(args: string[], options: PluginsCommandOptions
     case 'enable':
     case 'disable': {
       if (!name) {
-        write(`Usage: bitacode plugins ${sub} <name>`);
+        fail(`Usage: bitacode plugins ${sub} <name>`);
         return 1;
       }
       const plugin = findPlugin(discovery.plugins, name);
       if (!plugin) {
-        write(`Plugin not found: ${name}`);
+        fail(`Plugin not found: ${name}`);
         return 1;
       }
       const enabled = sub === 'enable';
       const next = setPluginEnabled(registry, plugin.name, enabled);
       if (!writePluginRegistry(next, options.registryFile)) {
-        write(`Could not save plugin registry for ${plugin.name}`);
+        fail(`Could not save plugin registry for ${plugin.name}`);
         return 1;
       }
       if (options.json) write(JSON.stringify({ name: plugin.name, enabled }));
@@ -97,7 +99,7 @@ export function runPluginsCommand(args: string[], options: PluginsCommandOptions
     case 'info': {
       const plugin = findPlugin(discovery.plugins, name);
       if (!plugin) {
-        write(name ? `Plugin not found: ${name}` : 'Usage: bitacode plugins info <name>');
+        fail(name ? `Plugin not found: ${name}` : 'Usage: bitacode plugins info <name>');
         return 1;
       }
       if (options.json) {
@@ -112,8 +114,7 @@ export function runPluginsCommand(args: string[], options: PluginsCommandOptions
       }
       return 0;
     }
-    case 'list':
-    default: {
+    case 'list': {
       const rows = discovery.plugins.map(toRow);
       if (options.json) {
         write(JSON.stringify({
@@ -133,6 +134,10 @@ export function runPluginsCommand(args: string[], options: PluginsCommandOptions
       }
       for (const error of discovery.errors) write(`! ${error}`);
       return 0;
+    }
+    default: {
+      fail(`Unknown plugins action: ${sub}. Use list|enable|disable|info.`);
+      return 1;
     }
   }
 }

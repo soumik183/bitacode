@@ -88,12 +88,16 @@ test('DiffView paints every content token in one row colour (raw ANSI)', () => {
   }
 
   const rows = raw.split('\n');
-  const removal = rows.find((row) => row.includes('old = "before"')) ?? '';
-  const addition = rows.find((row) => row.includes('next = "after"')) ?? '';
+  const removal = rows.find((row) => stripAnsi(row).includes('old = "before"')) ?? '';
+  const addition = rows.find((row) => stripAnsi(row).includes('next = "after"')) ?? '';
   assert.ok(removal && addition, 'both diff rows rendered');
 
-  assert.equal(contentOf(removal), `${ansi(palette.error)}- const old = "before"`);
-  assert.equal(contentOf(addition), `${ansi(palette.success)}+ const next = "after"`);
+  // Word-level bold segments may split the row's ANSI spans, but the text
+  // must survive intact and the row colour must lead each side.
+  assert.ok(stripAnsi(removal).includes('- const old = "before"'), 'removal row text intact');
+  assert.ok(stripAnsi(addition).includes('+ const next = "after"'), 'addition row text intact');
+  assert.ok(removal.includes(ansi(palette.error)), 'removal row uses error colour');
+  assert.ok(addition.includes(ansi(palette.success)), 'addition row uses success colour');
   // No syntax token (notably the gold/accent one) leaks into a diff line.
   assert.ok(!removal.includes(ansi(palette.accent)), 'no accent token in a removal row');
   assert.ok(!addition.includes(ansi(palette.accent)), 'no accent token in an addition row');

@@ -81,6 +81,7 @@ function errorMessage(err: unknown): string {
 
 /** Remove C0/C1 control characters so labels cannot inject newlines or escapes. */
 function sanitize(value: string): string {
+  // eslint-disable-next-line no-control-regex -- matching control chars is the point of this sanitizer
   return value.replace(/[\u0000-\u001F\u007F-\u009F]/g, '');
 }
 

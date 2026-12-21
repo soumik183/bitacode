@@ -1,13 +1,18 @@
 import React from 'react';
-import { Box, Text } from 'ink';
+import { Box, Text, useInput } from 'ink';
 import { useTheme } from '../theme.js';
 import { logger } from '../utils/logger.js';
 
 /** Functional fallback so the error card can read the active palette. */
-const Fallback: React.FC<{ message: string }> = ({ message }) => {
+const Fallback: React.FC<{ message: string; onRetry: () => void }> = ({ message, onRetry }) => {
   const theme = useTheme();
+  useInput((input) => {
+    if (input.toLowerCase() === 'r') onRetry();
+  });
+  // The boundary sits outside ThemeProvider, so `theme` is the default dark
+  // palette: painting the card bg keeps it readable on light terminals.
   return (
-    <Box flexDirection="column" paddingX={2} paddingY={1}>
+    <Box flexDirection="column" paddingX={2} paddingY={1} backgroundColor={theme.bg}>
       <Text color={theme.error} bold>
         Bitacode hit an unexpected UI error.
       </Text>
@@ -17,7 +22,7 @@ const Fallback: React.FC<{ message: string }> = ({ message }) => {
         {String(message ?? '').replace(/\s+/g, ' ').trim()}
       </Text>
       <Text color={theme.dim}>
-        Press ctrl+c to quit. Completed turns are already saved.
+        Press r to retry. Completed turns are already saved; ctrl+c quits.
       </Text>
     </Box>
   );
@@ -53,6 +58,6 @@ export class ErrorBoundary extends React.Component<Props, State> {
 
   render(): React.ReactNode {
     if (!this.state.error) return this.props.children;
-    return <Fallback message={this.state.error.message} />;
+    return <Fallback message={this.state.error.message} onRetry={() => this.setState({ error: null })} />;
   }
 }

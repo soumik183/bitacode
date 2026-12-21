@@ -71,10 +71,10 @@ export const ApprovalPrompt: React.FC<ApprovalPromptProps> = ({
     .split('\n')
     .map((line) => line.replace(/\s+/g, ' ').trim())
     .filter(Boolean);
-  // One row cannot hold both: prefer the command/path being approved on narrow
-  // screens, and combine description + detail when there is room.
+  // One row cannot hold both: the command/path being approved always wins —
+  // it is the thing the user is actually consenting to.
   const detailLines = detailRows === 1
-    ? [cols < 32 ? (details[0] ?? description) : [description, details[0]].filter(Boolean).join(': ')]
+    ? [details[0] ?? description]
     : [description, ...details];
   const shownDetail = detailLines.slice(0, detailRows).map((line) => fit(line, detailWidth));
   if (detailRows > 0 && detailLines.length > detailRows) {
@@ -124,6 +124,9 @@ export const ApprovalPrompt: React.FC<ApprovalPromptProps> = ({
               value: option.value,
               label: `${showNumbers ? `${index + 1}. ` : ''}${fit(option.label, labelWidth)}`,
             }))}
+            // Enter must land on the safe choice: Reject holds focus until the
+            // user explicitly moves up to an approve option.
+            defaultValue="reject"
             onChange={(value) => respond(value as ApprovalResponse)}
           />
         )}

@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { useTheme } from '../theme.js';
 import { LeftBar } from './LeftBar.js';
@@ -13,7 +13,16 @@ export interface AskPromptProps {
   compact?: boolean;
   /** Rendered inside a Dialog that already supplies the title and hint. */
   embedded?: boolean;
+  /** Lets an embedding Dialog keep its hint in sync with typing/index state. */
+  onHintState?: (args: AskPromptHintArgs) => void;
   onRespond: (response: AskResponse) => void;
+}
+
+/** Cursor starts on the agent's recommendation when one is marked. */
+function recommendedIndex(question: AskQuestion | undefined): number {
+  const options = question?.options ?? [];
+  const found = options.findIndex((option) => option.recommended);
+  return found > 0 ? found : 0;
 }
 
 interface Answered {
@@ -73,16 +82,16 @@ export function askPromptHint({ typing, hasOptions, canType, multiple }: AskProm
  *  - typing is always allowed unless the question sets allow_free_text false
  *  - a progress line makes a multi-question ask feel bounded
  */
-export const AskPrompt: React.FC<AskPromptProps> = ({ questions, columns, compact = false, embedded = false, onRespond }) => {
+export const AskPrompt: React.FC<AskPromptProps> = ({ questions, columns, compact = false, embedded = false, onHintState, onRespond }) => {
   const theme = useTheme();
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState<Answered>({});
-  const [cursor, setCursor] = useState(0);
+  const [cursor, setCursor] = useState(() => recommendedIndex(questions[0]));
   // useInput closes over the render it was registered in, so a fast
   // "down then enter" sequence could commit the previously highlighted
   // option. Mirror the cursor in a ref that updates synchronously and read
   // that inside the key handler.
-  const cursorRef = useRef(0);
+  const cursorRef = useRef(recommendedIndex(questions[0]));
   const moveCursor = (next: number) => {
     cursorRef.current = next;
     setCursor(next);
@@ -108,6 +117,16 @@ export const AskPrompt: React.FC<AskPromptProps> = ({ questions, columns, compac
   const cols = Number.isFinite(columns) ? Math.max(1, Math.floor(columns)) : 80;
   const width = Math.max(1, cols - 8);
 
+  // Keep an embedding Dialog's hint honest while typing / between questions.
+  useEffect(() => {
+    onHintState?.({
+      typing,
+      hasOptions,
+      canType,
+      multiple: Boolean(question?.multiple),
+    });
+  }, [typing, index, onHintState, hasOptions, canType, question]);
+
   const currentAnswer = (): string => {
     if (question?.multiple && pickedRef.current.length > 0) {
       return pickedRef.current
@@ -129,7 +148,7 @@ export const AskPrompt: React.FC<AskPromptProps> = ({ questions, columns, compac
     if (index + 1 < total) {
       // Advance to the next question and reset its own input state.
       setIndex(index + 1);
-      moveCursor(0);
+      moveCursor(recommendedIndex(questions[index + 1]));
       setTyping(false);
       setDraft('');
       setPickedNow([]);
@@ -206,8 +225,9 @@ export const AskPrompt: React.FC<AskPromptProps> = ({ questions, columns, compac
               : [...previous, optionIndex]
           );
         } else {
+          // Numbers move the highlight; Enter commits. (The hint promises
+          // "1-9 pick · enter send" — instant-commit contradicted it.)
           moveCursor(optionIndex);
-          commit(options[optionIndex].label);
         }
       }
       return;
@@ -242,6 +262,13 @@ export const AskPrompt: React.FC<AskPromptProps> = ({ questions, columns, compac
   // them to a single star there while keeping the word on roomy screens.
   const showRecommendedText = cols >= 48;
   const gap = compact ? 0 : 1;
+  // Window long option lists around the cursor so every selectable option
+  // is reachable without painting off-screen (and still selectable blind).
+  const MAX_VISIBLE_OPTIONS = compact ? 5 : 8;
+  const windowStart = options.length > MAX_VISIBLE_OPTIONS
+    ? Math.min(Math.max(0, cursor - Math.floor(MAX_VISIBLE_OPTIONS / 2)), options.length - MAX_VISIBLE_OPTIONS)
+    : 0;
+  const visibleOptions = options.slice(windowStart, windowStart + MAX_VISIBLE_OPTIONS);
 
   return (
     <LeftBar color={theme.accent} marginTop={gap} marginBottom={gap}>
@@ -274,7 +301,11 @@ export const AskPrompt: React.FC<AskPromptProps> = ({ questions, columns, compac
 
         {hasOptions && (
           <Box flexDirection="column" marginTop={gap}>
-            {options.map((option, optionIndex) => {
+            {windowStart > 0 && (
+              <Text color={theme.dim} wrap="truncate-end">{`  ↑ ${windowStart} more above`}</Text>
+            )}
+            {visibleOptions.map((option, visibleIndex) => {
+              const optionIndex = windowStart + visibleIndex;
               const active = !typing && optionIndex === cursor;
               const isPicked = question.multiple ? picked.includes(optionIndex) : active;
               const recWidth = option.recommended
@@ -315,6 +346,11 @@ export const AskPrompt: React.FC<AskPromptProps> = ({ questions, columns, compac
                 </Box>
               );
             })}
+            {options.length > windowStart + visibleOptions.length && (
+              <Text color={theme.dim} wrap="truncate-end">
+                {`  ↓ ${options.length - windowStart - visibleOptions.length} more below`}
+              </Text>
+            )}
           </Box>
         )}
 

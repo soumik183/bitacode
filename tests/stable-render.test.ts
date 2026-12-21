@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { installStableRenderer } from '../src/utils/stable-render.js';
+import { installStableRenderer, setStableRendererBg } from '../src/utils/stable-render.js';
 
 function fakeStdout() {
   const stdout = new EventEmitter() as any;
@@ -112,6 +112,26 @@ test('a frame shrink keeps ED0 and stays within the last valid height', () => {
   assert.ok(out.includes('\x1b[J'), 'last row erases to display end');
   assert.equal(count(out, '\x1b[K'), 19, 'padded to old count, capped at 19');
   assert.ok(out.endsWith('\x1b[K\x1b[J\n'), 'ED0 is the last body action');
+});
+
+test('with a theme bg set, shrink padding and the ED0 tail paint that bg', () => {
+  const stdout = fakeStdout();
+  stdout.rows = 20;
+  stdout.columns = 10;
+  setStableRendererBg('#112233');
+  try {
+    stdout.write(repaint('1\n2\n3\n4\n5'));
+    stdout.writes.length = 0;
+    stdout.write(repaint('A\nB'));
+    const out = stdout.writes[0];
+    // Padded rows carry the theme bg across the full width, not a bare erase.
+    assert.ok(out.includes('\x1b[48;2;17;34;51m' + ' '.repeat(10) + '\x1b[49m\x1b[K'), 'padded rows painted with theme bg');
+    // ED0 is preceded by the same bg so the clear lands on the theme colour.
+    assert.ok(out.includes('\x1b[48;2;17;34;51m\x1b[J\x1b[49m'), 'ED0 paints theme bg');
+    assert.ok(out.endsWith('\x1b[49m\n'), 'bg reset before the trailing newline');
+  } finally {
+    setStableRendererBg('');
+  }
 });
 
 test('a passthrough full clear resets padding bookkeeping', () => {

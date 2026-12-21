@@ -42,13 +42,18 @@ const ACTIONS: readonly KeyAction[] = [
 ];
 const ACTION_SET = new Set<string>(ACTIONS);
 
-/** Built-in bindings, mirroring the shortcuts already used by the TUI. */
+/**
+ * Built-in bindings, mirroring the shortcuts already used by the TUI.
+ * Ctrl+H (Backspace byte) and Ctrl+M (Enter byte) can never reach the action
+ * loop, so help/model use Alt instead. Ctrl+E stays with card collapse and
+ * Ctrl+Up edits the last message, matching the help panel.
+ */
 export const DEFAULT_KEYBINDS: Readonly<Record<KeyAction, string>> = Object.freeze({
   newSession: 'ctrl+n',
   sessions: 'ctrl+s',
-  model: 'ctrl+m',
+  model: 'alt+m',
   provider: 'ctrl+p',
-  help: 'ctrl+h',
+  help: 'alt+h',
   settings: 'ctrl+o',
   subagents: 'ctrl+g',
   clearInput: 'ctrl+k',
@@ -56,7 +61,7 @@ export const DEFAULT_KEYBINDS: Readonly<Record<KeyAction, string>> = Object.free
   thinking: 'ctrl+t',
   retry: 'ctrl+r',
   copyLast: 'ctrl+y',
-  editLast: 'ctrl+e',
+  editLast: 'ctrl+up',
   search: 'ctrl+f',
 });
 

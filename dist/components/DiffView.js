@@ -5,7 +5,9 @@ import { useTheme } from '../theme.js';
 import { annotateDiff, displayFilePath } from '../utils/file-diff.js';
 import { diffWords } from '../utils/word-diff.js';
 /** Safety ceiling for a collapsed diff; kept as the public export for callers. */
-export const DIFF_PREVIEW_LINES = 2000;
+/** Rows rendered collapsed; expanded renders at most EXPANDED_DIFF_LINES. */
+export const DIFF_PREVIEW_LINES = 200;
+export const EXPANDED_DIFF_LINES = 2000;
 /** @deprecated Expansion now shows the whole diff; kept for API compatibility. */
 export const DIFF_EXPANDED_MAX_LINES = DIFF_PREVIEW_LINES;
 function lineColor(kind, palette) {
@@ -96,7 +98,7 @@ export const DiffView = ({ header, diff, filePath, operation, maxRows, expanded 
     const limit = Number.isFinite(maxRows)
         ? Math.max(0, Math.floor(maxRows))
         : expanded
-            ? Infinity
+            ? EXPANDED_DIFF_LINES
             : DIFF_PREVIEW_LINES;
     let remaining = limit;
     const renderedFiles = files.map((file) => {
@@ -129,7 +131,7 @@ export const DiffView = ({ header, diff, filePath, operation, maxRows, expanded 
     // unbroken and the gutters stay aligned.
     const row = (key, oldNum, newNum, sign, color, content) => (_jsxs(Text, { wrap: "truncate-end", children: [_jsx(Text, { color: theme.dim, children: oldNum }), _jsx(Text, { color: theme.dim, children: ' ' }), _jsx(Text, { color: theme.dim, children: newNum }), _jsx(Text, { color: theme.border, children: ' │ ' }), _jsx(Text, { color: color, children: sign }), _jsx(Text, { color: color, children: ' ' }), _jsx(Text, { color: color, children: content })] }, key));
     let key = 0;
-    return (_jsxs(Box, { flexDirection: "column", borderStyle: "round", borderColor: theme.border, paddingX: 1, marginY: 1, width: "100%", overflow: "hidden", children: [_jsxs(Text, { wrap: "truncate-end", children: [_jsx(Text, { color: theme.success, children: "\u2713 " }), _jsx(Text, { color: theme.text, bold: true, children: title }), showPaths && _jsx(Text, { color: theme.muted, children: `  ${paths}` }), additions > 0 && _jsx(Text, { color: theme.success, children: `  +${additions}` }), removals > 0 && _jsx(Text, { color: theme.error, children: `  -${removals}` }), expanded && toggleAvailable && _jsx(Text, { color: theme.dim, children: '  click to collapse' })] }), totalLines === 0 && row('empty', blank, blank, ' ', theme.dim, 'No textual changes.'), renderedFiles.map((file, fileIndex) => (_jsxs(React.Fragment, { children: [files.length > 1 && row(`file-${fileIndex}`, blank, blank, ' ', theme.info, `▸ ${file.label}`), file.visible.map((diffLine) => {
+    return (_jsxs(Box, { flexDirection: "column", borderStyle: "round", borderColor: theme.border, paddingX: 1, marginY: 1, width: "100%", overflow: "hidden", children: [_jsxs(Text, { wrap: "truncate-end", children: [_jsx(Text, { color: theme.success, children: "\u2713 " }), _jsx(Text, { color: theme.text, bold: true, children: title }), additions > 0 && _jsx(Text, { color: theme.success, children: `  +${additions}` }), removals > 0 && _jsx(Text, { color: theme.error, children: `  -${removals}` }), showPaths && _jsx(Text, { color: theme.muted, children: `  ${paths}` }), expanded && toggleAvailable && _jsx(Text, { color: theme.dim, children: '  click to collapse' })] }), totalLines === 0 && row('empty', blank, blank, ' ', theme.dim, 'No textual changes.'), renderedFiles.map((file, fileIndex) => (_jsxs(React.Fragment, { children: [files.length > 1 && row(`file-${fileIndex}`, blank, blank, ' ', theme.info, `▸ ${file.label}`), file.visible.map((diffLine) => {
                         const numbers = gutterNumbers(diffLine.kind, diffLine.number, gutter);
                         const segments = file.highlights.get(diffLine);
                         return row(`line-${key++}`, numbers.old, numbers.next, signFor(diffLine.kind), lineColor(diffLine.kind, theme), segments && segments.length > 0 ? renderWordSegments(segments) : diffLine.text);

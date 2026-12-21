@@ -2,7 +2,7 @@ import React from 'react';
 import { Text } from 'ink';
 import { getTheme } from '../theme.js';
 import type { Theme } from '../theme.js';
-import { safeHighlight, type HighlightToken } from '../utils/code-highlight.js';
+import { safeHighlight, stripControlChars, type HighlightToken } from '../utils/code-highlight.js';
 
 /**
  * Normalize text for transcript display.
@@ -829,7 +829,8 @@ export function renderFormattedText(text: string, columns = 0, palette: Theme = 
     if (!raw) {
       return '';
     }
-    const capped = raw.length > MAX_RENDER_CHARS ? raw.slice(0, MAX_RENDER_CHARS) : raw;
+    // Model/tool text must never smuggle terminal escapes into the frame.
+    const capped = stripControlChars(raw.length > MAX_RENDER_CHARS ? raw.slice(0, MAX_RENDER_CHARS) : raw);
     // Fast path: no markdown markers and no multi-line constructs means the
     // frame can use the plain string. This is what keeps a long prose reply
     // cheap to re-render on every streamed frame.

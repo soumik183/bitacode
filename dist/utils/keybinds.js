@@ -23,13 +23,18 @@ const ACTIONS = [
     'search',
 ];
 const ACTION_SET = new Set(ACTIONS);
-/** Built-in bindings, mirroring the shortcuts already used by the TUI. */
+/**
+ * Built-in bindings, mirroring the shortcuts already used by the TUI.
+ * Ctrl+H (Backspace byte) and Ctrl+M (Enter byte) can never reach the action
+ * loop, so help/model use Alt instead. Ctrl+E stays with card collapse and
+ * Ctrl+Up edits the last message, matching the help panel.
+ */
 export const DEFAULT_KEYBINDS = Object.freeze({
     newSession: 'ctrl+n',
     sessions: 'ctrl+s',
-    model: 'ctrl+m',
+    model: 'alt+m',
     provider: 'ctrl+p',
-    help: 'ctrl+h',
+    help: 'alt+h',
     settings: 'ctrl+o',
     subagents: 'ctrl+g',
     clearInput: 'ctrl+k',
@@ -37,7 +42,7 @@ export const DEFAULT_KEYBINDS = Object.freeze({
     thinking: 'ctrl+t',
     retry: 'ctrl+r',
     copyLast: 'ctrl+y',
-    editLast: 'ctrl+e',
+    editLast: 'ctrl+up',
     search: 'ctrl+f',
 });
 const KEY_PATTERN = /^(ctrl|alt|shift)\+[a-z0-9]+$|^[a-z0-9]+$|^(tab|esc|enter|space|up|down|left|right|pageup|pagedown|home|end)$/;

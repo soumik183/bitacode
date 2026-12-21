@@ -13,6 +13,19 @@ function erasePrefixLength(text) {
 }
 const instrumented = new WeakSet();
 /**
+ * SGR bg sequence for the active theme, set by the host (`setStableRendererBg`).
+ * Blank/padded rows are painted with it so erases and padding never fall back
+ * to the terminal's default background — on a light theme that read as black
+ * bands, on coloured themes as off-colour stripes below the footer.
+ */
+let currentBgCode = '';
+export function setStableRendererBg(hex) {
+    const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(hex ?? '').trim());
+    currentBgCode = match
+        ? `\x1b[48;2;${parseInt(match[1], 16)};${parseInt(match[2], 16)};${parseInt(match[3], 16)}m`
+        : '';
+}
+/**
  * Last positive, finite row count seen on each installed stdout. `stdout.rows`
  * briefly reads 0/NaN during zoom bursts; jumping to the 24-row fallback then
  * would paint past the live screen, so keep the last real value instead. Keyed
@@ -70,12 +83,20 @@ export function installStableRenderer(stdout) {
         if (lines.length > maxRows)
             lines.length = maxRows;
         paintedRows = lines.length;
-        const bodyRows = lines.map((line) => `${line}\x1b[K`).join('\n');
+        // Padded blank rows (frame shrank) carry the theme bg across the full
+        // width; a bare `\x1b[K` there would erase to the default background.
+        const colsNow = typeof stdout.columns === 'number' && Number.isFinite(stdout.columns) && stdout.columns > 0
+            ? Math.floor(stdout.columns)
+            : 0;
+        const blankPad = currentBgCode && colsNow > 0 ? `${currentBgCode}${' '.repeat(colsNow)}\x1b[49m` : '';
+        const bodyRows = lines.map((line) => `${line ? line : blankPad}\x1b[K`).join('\n');
         // App renders at rows - 1, so the terminal's last row is never written by
         // a repaint. ED0 from the end of the final written row clears that row's
         // tail AND the whole unmanaged last row; the newline then lands on the
-        // blank last row without scrolling.
-        const rewritten = `\x1b[H${bodyRows}${lines.length ? '\x1b[J' : ''}\n${suffix}`;
+        // blank last row without scrolling. Painting the theme bg before ED0
+        // makes that clear land on the theme colour (BCE terminals) instead of
+        // the terminal default.
+        const rewritten = `\x1b[H${bodyRows}${lines.length ? `${currentBgCode}\x1b[J${currentBgCode ? '\x1b[49m' : ''}` : ''}\n${suffix}`;
         return originalWrite(rewritten, encodingOrCallback, callback);
     };
 }

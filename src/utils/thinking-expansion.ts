@@ -22,6 +22,12 @@ export interface ThinkingExpansionInput {
   wasActive: boolean;
   pinned: boolean;
   expanded: boolean;
+  /**
+   * Auto-open policy (settings `expandThinking`). When false, a new phase
+   * starts collapsed and only a manual toggle opens the block. Defaults to
+   * true for callers that do not carry the setting.
+   */
+  autoOpen?: boolean;
 }
 
 export interface ThinkingExpansionResult {
@@ -32,7 +38,8 @@ export interface ThinkingExpansionResult {
 /**
  * Decide the next expansion state when the "reasoning is live" flag changes.
  *
- * - reasoning starts  -> expand and clear any stale manual pin
+ * - reasoning starts  -> expand when autoOpen (default), else start
+ *   collapsed; either way any stale manual pin is cleared
  * - reasoning ends    -> collapse, unless the user pinned it this phase
  * - no change         -> leave everything untouched
  */
@@ -41,12 +48,13 @@ export function nextThinkingExpansion({
   wasActive,
   pinned,
   expanded,
+  autoOpen = true,
 }: ThinkingExpansionInput): ThinkingExpansionResult {
   if (active === wasActive) {
     return { expanded, pinned };
   }
   if (active) {
-    return { expanded: true, pinned: false };
+    return { expanded: autoOpen, pinned: false };
   }
   if (pinned) {
     return { expanded, pinned };

@@ -17,6 +17,11 @@ export class EntryErrorBoundary extends React.Component {
     static getDerivedStateFromError() {
         return { failed: true };
     }
+    componentDidUpdate(prevProps) {
+        if (this.state.failed && prevProps.resetKey !== this.props.resetKey) {
+            this.setState({ failed: false });
+        }
+    }
     componentDidCatch(error, info) {
         logger.error('Transcript item render error', {
             error: error.message,

@@ -124,7 +124,7 @@ export const TodoPanel: React.FC<TodoPanelProps> = ({ todos, columns, maxVisible
         <Text color={theme.dim} wrap="truncate-end">{`  ↑ ${hiddenAbove} more`}</Text>
       )}
 
-      {visible.map((todo, index) => {
+      {visible.map((todo) => {
         const dimmed = todo.status === 'completed' || todo.status === 'cancelled';
         const running = todo.status === 'in_progress';
         const chip = PRIORITY_CHIP[todo.priority] ?? PRIORITY_CHIP.low;

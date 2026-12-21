@@ -36,6 +36,7 @@ const PROMPT_HISTORY_CHARS = 500;
 const VERDICT_WINDOW_CHARS = 500;
 
 /** C0/C1 controls plus DEL: these must never reach a prompt or a log line. */
+// eslint-disable-next-line no-control-regex -- matching control chars is the point of this sanitizer
 const CONTROL_CHARS = /[\u0000-\u001F\u007F-\u009F]/g;
 /**
  * Exact marker, case-insensitive. The trailing lookahead rejects word

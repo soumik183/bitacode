@@ -23,7 +23,9 @@ export interface DiffViewProps {
 }
 
 /** Safety ceiling for a collapsed diff; kept as the public export for callers. */
-export const DIFF_PREVIEW_LINES = 2000;
+/** Rows rendered collapsed; expanded renders at most EXPANDED_DIFF_LINES. */
+export const DIFF_PREVIEW_LINES = 200;
+export const EXPANDED_DIFF_LINES = 2000;
 /** @deprecated Expansion now shows the whole diff; kept for API compatibility. */
 export const DIFF_EXPANDED_MAX_LINES = DIFF_PREVIEW_LINES;
 
@@ -123,7 +125,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
   const limit = Number.isFinite(maxRows)
     ? Math.max(0, Math.floor(maxRows!))
     : expanded
-      ? Infinity
+      ? EXPANDED_DIFF_LINES
       : DIFF_PREVIEW_LINES;
   let remaining = limit;
   const renderedFiles = files.map((file) => {
@@ -183,9 +185,11 @@ export const DiffView: React.FC<DiffViewProps> = ({
       <Text wrap="truncate-end">
         <Text color={theme.success}>✓ </Text>
         <Text color={theme.text} bold>{title}</Text>
-        {showPaths && <Text color={theme.muted}>{`  ${paths}`}</Text>}
+        {/* Change counts come before paths: at narrow widths the title
+            truncates from the end, and +N/-N is the quickest size cue. */}
         {additions > 0 && <Text color={theme.success}>{`  +${additions}`}</Text>}
         {removals > 0 && <Text color={theme.error}>{`  -${removals}`}</Text>}
+        {showPaths && <Text color={theme.muted}>{`  ${paths}`}</Text>}
         {expanded && toggleAvailable && <Text color={theme.dim}>{'  click to collapse'}</Text>}
       </Text>
 

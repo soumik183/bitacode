@@ -28,7 +28,7 @@ It is written in TypeScript and short enough to read in an afternoon. Everything
 
 - **Multiple providers** — OpenAI, Anthropic, Gemini, and OpenRouter through one SDK.
 - **Real tools** — file ops, search, shell, git, todos, plans, web search, sub-agents, and `ask_user`.
-- **You stay in control** — `manual`, `auto`, and `yolo` approval modes; change them with `/settings`.
+- **You stay in control** — `manual`, `acceptEdits`, `auto`, and `yolo` approval modes; change them with `/settings`.
 - **Terminal UI that behaves** — Markdown, syntax colours, stable scrolling, responsive layout, seven audited themes.
 - **Sessions that survive** — conversations and todos save themselves; resume with `--session`.
 - **Sub-agents you can inspect** — delegate, run in parallel, and browse every child transcript.
@@ -107,7 +107,7 @@ The in-app `/update` installs the newest release and then closes the UI, printin
 
 ## Headless / CI
 
-One prompt, no TUI, optional JSON events. Exit code is `0` on success, so scripts and GitHub Actions just work.
+One prompt, no TUI, optional JSON events. A positional prompt works too (`bitacode fix the failing test`). Exit codes: `0` success, `1` error, `2` approval blocked (or usage), `3` aborted, `4` no configuration, `5` budget exceeded — so scripts and GitHub Actions just work. Every `--json` run ends with a `summary` event (`outcome: ok|error|budget_exceeded|approval_required|aborted`).
 
 ```bash
 bitacode -p "fix the failing test"
@@ -118,7 +118,7 @@ bitacode -p "only read files" --allowed-tools read_file,glob,search_files
 bitacode -p "plan first, no writes" --exclude-tools write_file,edit_file,bash --output-last-message plan.txt
 ```
 
-`--cwd` sets the working directory; `--session <id>` resumes a saved one. `--allowed-tools` / `--exclude-tools` restrict which tools the model can see and call; `--output-last-message <file>` writes the final answer to a file; `-q` silences streamed text; `--timeout-ms` caps a single request.
+`--cwd` sets the working directory; `--session <id>` resumes a saved one. `--allowed-tools` / `--exclude-tools` restrict which tools the model can see and call; `--output-last-message <file>` writes the final answer to a file; `-q` silences streamed text; `--timeout-ms` caps the whole run (checked between turns).
 
 ## Configuration, trust & automation
 
@@ -174,11 +174,11 @@ Modifier keys work with **Ctrl** or **Alt** (Ink reports Alt as meta).
 | Keys | Action |
 |---|---|
 | <kbd>n</kbd> / <kbd>s</kbd> / <kbd>q</kbd> | New session / open sessions |
-| <kbd>m</kbd> / <kbd>p</kbd> / <kbd>v</kbd> | Model / provider / variant |
-| <kbd>h</kbd> or <kbd>/</kbd> | Help · <kbd>,</kbd> settings |
+| <kbd>Alt</kbd>+<kbd>m</kbd> / <kbd>Ctrl</kbd>+<kbd>p</kbd> / <kbd>Ctrl</kbd>+<kbd>v</kbd> | Model / provider / variant |
+| <kbd>Alt</kbd>+<kbd>h</kbd> or <kbd>/</kbd> | Help · <kbd>Ctrl</kbd>+<kbd>,</kbd> settings |
 | <kbd>g</kbd> | Open the sub-agent list |
 | <kbd>k</kbd> / <kbd>l</kbd> | Clear input / clear transcript |
-| <kbd>t</kbd> / <kbd>Ctrl</kbd>+<kbd>T</kbd> | Toggle thinking |
+| <kbd>Ctrl</kbd>+<kbd>T</kbd> | Toggle thinking |
 | <kbd>Tab</kbd> | Plan ↔ build mode |
 | <kbd>Ctrl</kbd>+<kbd>R</kbd> | Retry the last prompt |
 | <kbd>Ctrl</kbd>+<kbd>E</kbd> | Collapse / expand all cards |
@@ -186,13 +186,13 @@ Modifier keys work with **Ctrl** or **Alt** (Ink reports Alt as meta).
 | <kbd>Ctrl</kbd>+<kbd>↑</kbd> | Edit the last message |
 | <kbd>!</kbd> + command | Run a shell command locally |
 | <kbd>@</kbd> | File and skill picker — type to filter, <kbd>Enter</kbd> to insert, <kbd>End</kbd> for skills |
-| <kbd>↑</kbd>/<kbd>↓</kbd>, <kbd>PageUp</kbd>/<kbd>PageDown</kbd>, <kbd>Home</kbd>/<kbd>End</kbd> | Scroll the transcript (`Shift` scrolls three rows) |
+| <kbd>↑</kbd>/<kbd>↓</kbd>, <kbd>PageUp</kbd>/<kbd>PageDown</kbd> | Scroll the transcript |
 | <kbd>Esc</kbd> | Abort the turn or close a prompt |
 | <kbd>Ctrl</kbd>+<kbd>C</kbd> | Save, exit, and print a resume command |
 
 `/github` and `/bug` try Google Chrome first on Android, then fall back to your default browser. On desktop they use `xdg-open` (Linux), `open` (macOS), or `start` (Windows). Set `BITACODE_BROWSER=default` to skip Chrome, or set it to a command like `firefox` to force one.
 
-In the text area: <kbd>a</kbd> start · <kbd>e</kbd> end · <kbd>u</kbd> clear line · <kbd>w</kbd> delete word · <kbd>d</kbd> delete char · <kbd>k</kbd> delete to end. Ctrl/Alt + <kbd>←</kbd>/<kbd>→</kbd> move by word.
+With Ctrl in the text area: <kbd>a</kbd> line start · <kbd>u</kbd> clear line · <kbd>w</kbd> delete word · <kbd>d</kbd> delete char. Home/End move within the line; Ctrl/Alt + <kbd>←</kbd>/<kbd>→</kbd> move by word.
 
 The agent can ask you a question with `ask_user`: pick with `1`–`9` or arrows, `Tab` to type your own answer, `Esc` to skip. Thinking blocks open only when the provider actually streams reasoning — no fake state. The composer stays on screen while panels come and go, and the layout reflows on zoom.
 

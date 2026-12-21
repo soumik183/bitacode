@@ -207,7 +207,9 @@ test('dotfiles, non-markdown files and escaping symlinks are skipped', async (t)
   const result = discoverAgents({ cwd, home });
   assert.equal(result.ok, true);
   if (!result.ok) return;
-  assert.deepEqual(names(result.value).sort(), ['build', 'general', 'linked', 'plan', 'real']);
+  // linked.md resolves to real.md (same frontmatter name "real"), so the
+  // duplicate-name collision keeps the first file and warns — by design.
+  assert.deepEqual(names(result.value).sort(), ['build', 'general', 'plan', 'real']);
   assert.equal(result.errors?.length, 1);
   assert.match(result.errors![0], /symlink escapes agent root/);
   assert.ok(warnings.some((message) => message.includes('symlink escapes agent root')));

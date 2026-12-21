@@ -31,7 +31,7 @@ import { buildLayeredMessages } from './utils/context-layers.js';
 import { collectRepoContext, renderRepoContext } from './utils/repo-context.js';
 import { memoryFrame } from './utils/memory.js';
 import { logger } from './utils/logger.js';
-import { createSession, generateTitle, isValidSessionId, saveSession } from './sessions.js';
+import { createSession, generateTitle, isValidSessionId, loadSession, saveSession } from './sessions.js';
 
 export type HeadlessApproval = 'manual' | 'acceptEdits' | 'auto' | 'yolo';
 
@@ -108,14 +108,17 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
     try {
       process.chdir(options.cwd);
     } catch (err) {
-      stderr(`bitacode: cannot enter ${options.cwd}: ${String(err instanceof Error ? err.message : err)}`);
+      const message = `cannot enter ${options.cwd}: ${String(err instanceof Error ? err.message : err)}`;
+      if (options.json) emitJson({ type: 'error', error: message });
+      else stderr(`bitacode: ${message}`);
       return EXIT_ERROR;
     }
   }
 
   const prompt = options.prompt?.trim();
   if (!prompt) {
-    stderr('bitacode: -p requires a prompt');
+    if (options.json) emitJson({ type: 'error', error: '-p requires a prompt' });
+    else stderr('bitacode: -p requires a prompt');
     return EXIT_ERROR;
   }
 
@@ -163,11 +166,26 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
     { id: 'memory', stability: 'stable' as const, text: memoryFrame() },
   ].filter((layer) => layer.text.trim().length > 0);
 
-  const built = buildLayeredMessages({ system: systemPrompt, layers, history: [] });
+  // Resuming means continuing the conversation, not just reusing the id:
+  // load the stored transcript as history (fail loudly if it does not exist).
+  let history: any[] = [];
+  if (options.sessionId) {
+    const loaded = await loadSession(options.sessionId).catch(() => null);
+    if (!loaded) {
+      const message = `Session not found: ${options.sessionId}`;
+      if (options.json) emitJson({ type: 'error', error: message });
+      else stderr(`bitacode: ${message}`);
+      return EXIT_ERROR;
+    }
+    history = (loaded.completionMessages ?? []) as any[];
+  }
+
+  const built = buildLayeredMessages({ system: systemPrompt, layers, history: history as any });
 
   const abortController = new AbortController();
   const onSigint = () => abortController.abort();
   process.on('SIGINT', onSigint);
+  process.on('SIGTERM', onSigint);
 
   let hadError = false;
   let lastAssistantText = '';
@@ -261,6 +279,7 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
     logger.error('Headless run failed', { error: message });
   } finally {
     process.off('SIGINT', onSigint);
+    process.off('SIGTERM', onSigint);
   }
 
   if (options.outputLastMessage) {
@@ -280,8 +299,16 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
   let savedSessionId: string | null = null;
   if (options.saveSession) {
     try {
-      const session = createSession(config.model, config.provider);
-      if (options.sessionId && isValidSessionId(options.sessionId)) session.id = options.sessionId;
+      // Resuming appends: finalMessages already contains the loaded history,
+      // so writing it back under the same id loses nothing.
+      const existing = options.sessionId && isValidSessionId(options.sessionId)
+        ? await loadSession(options.sessionId).catch(() => null)
+        : null;
+      const session = existing ?? createSession(config.model, config.provider);
+      if (!existing && options.sessionId) {
+        if (isValidSessionId(options.sessionId)) session.id = options.sessionId;
+        else stderr(`bitacode: invalid --session id '${options.sessionId}'; saved under a new id`);
+      }
       session.completionMessages = finalMessages as any;
       session.title = generateTitle(finalMessages, 'Headless run');
       await saveSession(session);
@@ -303,13 +330,24 @@ export async function runHeadless(options: HeadlessOptions): Promise<number> {
     const cap = options.maxBudgetUsd ?? 0;
     if (options.json) emitJson({ type: 'budget_exceeded', spentUsd, capUsd: cap });
     else stderr(`bitacode: budget cap of $${cap.toFixed(2)} reached (spent ~$${spentUsd.toFixed(2)})`);
-    return EXIT_BUDGET;
   }
+  // Every JSON run ends with exactly one summary so consumers never have to
+  // sniff EOF to tell success from budget/approval/abort/error terminations.
+  const outcome = budgetExceeded
+    ? 'budget_exceeded'
+    : approvalBlocked
+      ? 'approval_required'
+      : abortController.signal.aborted
+        ? 'aborted'
+        : hadError
+          ? 'error'
+          : 'ok';
+  if (options.json) {
+    emitJson({ type: 'summary', outcome, sessionId: savedSessionId ?? sessionId, durationMs: Date.now() - started });
+  }
+  if (budgetExceeded) return EXIT_BUDGET;
   if (approvalBlocked) return EXIT_APPROVAL;
   if (abortController.signal.aborted) return EXIT_ABORTED;
   if (hadError) return EXIT_ERROR;
-  if (options.json) {
-    emitJson({ type: 'summary', sessionId: savedSessionId ?? sessionId, durationMs: Date.now() - started });
-  }
   return EXIT_OK;
 }

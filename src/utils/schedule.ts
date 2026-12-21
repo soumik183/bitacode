@@ -44,6 +44,7 @@ const MIN_INTERVAL_MS = 10_000;
 const MAX_INTERVAL_MS = 2_592_000_000; // 30 days
 
 // C0/C1 controls except tab (09), LF (0A) and CR (0D); CR is normalized to LF.
+// eslint-disable-next-line no-control-regex -- matching control chars is the point of this sanitizer
 const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
 
 const UNIT_MS: Record<string, number> = {

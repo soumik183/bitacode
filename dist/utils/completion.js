@@ -6,7 +6,12 @@
  * same command list so they cannot drift.
  */
 const BIN = 'bitacode';
-const SUBCOMMANDS = ['completion', 'doctor', 'help', 'permissions', 'sessions'];
+/** Fallback list when the caller cannot derive names from the Commander program. */
+const SUBCOMMANDS = [
+    'configure', 'init', 'help', 'update', 'doctor', 'permissions', 'sessions',
+    'plugins', 'styles', 'completion', 'worktree', 'mcp', 'auth', 'schedule',
+    'snapshot', 'models', 'hooks',
+];
 /** Longest common prefix of the given strings. */
 export function commonPrefix(values) {
     if (values.length === 0)
@@ -53,9 +58,13 @@ export function completePathToken(candidates, token, limit = 20) {
         return { matches, completion: matches[0] };
     return { matches, completion: commonPrefix(matches) };
 }
-/** Render a completion script for the requested shell. */
-export function completionScript(shell, bin = BIN) {
-    const subcommands = SUBCOMMANDS.join(' ');
+/**
+ * Render a completion script for the requested shell. Pass the Commander
+ * program's command names so the script can never drift from `--help`.
+ */
+export function completionScript(shell, bin = BIN, commands = SUBCOMMANDS) {
+    const names = commands.length > 0 ? commands : SUBCOMMANDS;
+    const subcommands = names.join(' ');
     switch (shell) {
         case 'bash':
             return [
@@ -85,7 +94,7 @@ export function completionScript(shell, bin = BIN) {
                 `#   ${bin} completion zsh > "\${fpath[1]}/_${bin}"`,
                 `_${bin}() {`,
                 '  local -a subcommands',
-                `  subcommands=(${SUBCOMMANDS.map((name) => `'${name}'`).join(' ')})`,
+                `  subcommands=(${names.map((name) => `'${name}'`).join(' ')})`,
                 '  if (( CURRENT == 2 )); then',
                 '    _describe "command" subcommands',
                 '    return',
@@ -100,7 +109,7 @@ export function completionScript(shell, bin = BIN) {
                 `# ${bin} fish completion — install with:`,
                 `#   ${bin} completion fish > ~/.config/fish/completions/${bin}.fish`,
                 `complete -c ${bin} -f`,
-                ...SUBCOMMANDS.map((name) => `complete -c ${bin} -n "not __fish_seen_subcommand_from ${subcommands}" -a "${name}"`),
+                ...names.map((name) => `complete -c ${bin} -n "not __fish_seen_subcommand_from ${subcommands}" -a "${name}"`),
                 `complete -c ${bin} -n "__fish_seen_subcommand_from completion" -a "bash zsh fish"`,
                 `complete -c ${bin} -F`,
                 '',

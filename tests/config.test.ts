@@ -138,7 +138,8 @@ test('loadRuntimeConfig tolerates missing config files', async () => {
       const config = await loadRuntimeConfig(true);
 
       assert.deepEqual(config.mcp?.servers || {}, {});
-      assert.deepEqual(config.providers || {}, {});
+      // Local presets (lmstudio & friends) are seeded even with no config files.
+      assert.equal(typeof config.providers?.lmstudio?.apiKey, 'string');
     } finally {
       process.chdir(originalCwd);
     }

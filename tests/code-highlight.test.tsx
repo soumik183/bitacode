@@ -18,8 +18,8 @@ test('tokenizes TypeScript keywords, strings, numbers and comments', () => {
   assert.deepEqual(line.map((token) => token.text), ['const', ' x = ', '42', '; ', '// note']);
   assert.equal(line[0].color, theme.accent);
   assert.equal(line[0].bold, true);
-  assert.equal(line[2].color, '#b5cea8');
-  assert.equal(line[4].dim, true);
+  assert.equal(line[2].color, theme.success);
+  assert.equal(line[4].color, theme.dim);
 });
 
 test('double, single and backtick strings are one token each', () => {
@@ -30,14 +30,14 @@ test('double, single and backtick strings are one token each', () => {
 
 test('function calls are highlighted separately from keywords', () => {
   const [line] = highlightCode('function greet(name) { return greet(name); }', 'ts');
-  const calls = line.filter((token) => token.color === '#dcdcaa').map((token) => token.text);
+  const calls = line.filter((token) => token.color === theme.accent && token.text === 'greet').map((token) => token.text);
   assert.deepEqual(calls, ['greet', 'greet']);
 });
 
 test('block comments span multiple lines', () => {
   const lines = highlightCode('/* start\nstill a comment\nend */\nconst x = 1;', 'ts');
   assert.equal(lines.length, 4);
-  assert.ok(lines.slice(0, 3).every((line) => line.every((token) => token.dim === true || token.text.trim() === '')));
+  assert.ok(lines.slice(0, 3).every((line) => line.every((token) => token.color === theme.dim || token.text.trim() === '')));
   assert.equal(lines[3][0].text, 'const');
 });
 
@@ -64,9 +64,9 @@ test('bash comments, keywords and strings are tokenized', () => {
 test('python keywords, literals and comments are tokenized', () => {
   const lines = highlightCode('def greet(name):\n    return True  # ok', 'python');
   assert.equal(lines[0][0].text, 'def');
-  assert.equal(lines[0].find((token) => token.text === 'greet')?.color, '#dcdcaa');
+  assert.equal(lines[0].find((token) => token.text === 'greet')?.color, theme.accent);
   assert.equal(lines[1].find((token) => token.text === 'True')?.color, theme.info);
-  assert.equal(lines[1].find((token) => token.text === '# ok')?.dim, true);
+  assert.equal(lines[1].find((token) => token.text === '# ok')?.color, theme.dim);
 });
 
 test('markdown headings, bold and inline code are tokenized', () => {
@@ -113,12 +113,10 @@ test('input is capped so highlighting stays cheap', () => {
   assert.ok(textOf(huge[0]).length <= MAX_HIGHLIGHT_CHARS);
 });
 
-test('ANSI escape sequences are passed through without being styled', () => {
+test('ANSI escape sequences are stripped before highlighting', () => {
   const [line] = highlightCode('\x1b[31mred\x1b[0m', 'bash');
-  assert.equal(line[0].text, '\x1b[31m');
-  assert.equal(line[0].color, undefined);
-  assert.equal(line[2].text, '\x1b[0m');
-  assert.equal(textOf(line), '\x1b[31mred\x1b[0m');
+  assert.equal(textOf(line), 'red');
+  assert.ok(line.every((token) => !token.text.includes('\x1b')));
 });
 
 test('malformed input never crashes safeHighlight', () => {

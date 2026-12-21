@@ -78,10 +78,10 @@ test('legacy fields still load and unknown variants fall back to defaults', () =
     saveSettings(custom);
     assert.deepEqual(loadSettings(), custom);
 
-    // A legacy expandThinking flag is ignored now that expansion follows the
-    // provider, and must not leak into the loaded settings.
+    // The legacy expandThinking flag is the auto-open setting again: a saved
+    // true loads as true, and anything else (or absence) loads as false.
     saveSettings({ ...custom, expandThinking: true } as any);
-    assert.equal('expandThinking' in loadSettings(), false);
+    assert.equal(loadSettings().expandThinking, true);
 
     // Unknown variants fall back to the default rather than crashing.
     fs.writeFileSync(settingsPath, JSON.stringify({ ...custom, variant: 'nope' }));

@@ -52,10 +52,10 @@ export const ApprovalPrompt = ({ request, columns = 80, compact = false, rows = 
         .split('\n')
         .map((line) => line.replace(/\s+/g, ' ').trim())
         .filter(Boolean);
-    // One row cannot hold both: prefer the command/path being approved on narrow
-    // screens, and combine description + detail when there is room.
+    // One row cannot hold both: the command/path being approved always wins —
+    // it is the thing the user is actually consenting to.
     const detailLines = detailRows === 1
-        ? [cols < 32 ? (details[0] ?? description) : [description, details[0]].filter(Boolean).join(': ')]
+        ? [details[0] ?? description]
         : [description, ...details];
     const shownDetail = detailLines.slice(0, detailRows).map((line) => fit(line, detailWidth));
     if (detailRows > 0 && detailLines.length > detailRows) {
@@ -78,5 +78,8 @@ export const ApprovalPrompt = ({ request, columns = 80, compact = false, rows = 
     return (_jsx(LeftBar, { color: theme.accent, children: _jsxs(Box, { flexDirection: "column", children: [!embedded && (_jsx(Text, { color: theme.text, bold: true, wrap: "truncate-end", children: showHint ? 'Approval Required' : `Approval Required · ${hint}` })), shownDetail.map((line, index) => (_jsx(Text, { color: index === 0 ? theme.muted : theme.dim, wrap: "truncate-end", children: line }, index))), tinyOptions ? (_jsx(Text, { color: theme.muted, wrap: "truncate-end", children: OPTIONS.map((option, index) => (_jsxs(React.Fragment, { children: [index > 0 ? _jsx(Text, { color: theme.dim, children: ' · ' }) : null, _jsx(Text, { color: theme.accent, children: `${index + 1}.` }), _jsx(Text, { children: ` ${fit(option.label, Math.max(1, Math.floor(cols / 3) - 2))}` })] }, option.value))) })) : (_jsx(Select, { options: OPTIONS.map((option, index) => ({
                         value: option.value,
                         label: `${showNumbers ? `${index + 1}. ` : ''}${fit(option.label, labelWidth)}`,
-                    })), onChange: (value) => respond(value) })), showHint && (_jsx(Text, { color: theme.dim, wrap: "truncate-end", children: hint }))] }) }));
+                    })), 
+                    // Enter must land on the safe choice: Reject holds focus until the
+                    // user explicitly moves up to an approve option.
+                    defaultValue: "reject", onChange: (value) => respond(value) })), showHint && (_jsx(Text, { color: theme.dim, wrap: "truncate-end", children: hint }))] }) }));
 };

@@ -33,7 +33,7 @@ test('ask prompt renders the question, options and recommendation', async () => 
   assert.match(frame, /1\/1|enter send/);
 });
 
-test('pressing a number picks that option and answers', async () => {
+test('pressing a number moves the highlight; enter answers', async () => {
   const questions: AskQuestion[] = [
     { id: 'q', question: 'Pick one', options: [{ label: 'alpha' }, { label: 'beta' }] },
   ];
@@ -43,6 +43,10 @@ test('pressing a number picks that option and answers', async () => {
   );
   await wait();
   stdin.write('2');
+  await wait();
+  // A number key alone must never commit — Enter sends the highlighted pick.
+  assert.equal(response, null);
+  stdin.write('\r');
   await wait();
   assert.deepEqual(response, [{ id: 'q', question: 'Pick one', answer: 'beta' }]);
 });

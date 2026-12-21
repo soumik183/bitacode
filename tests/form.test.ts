@@ -301,6 +301,7 @@ test('control characters are stripped from labels, options and answers', async (
   const result = await form(args);
   assert.match(result, /name: AdaLovelace/);
   // Newlines (0x0A) separate the lines themselves; every other control char is gone.
+  // eslint-disable-next-line no-control-regex -- matching control chars is the point of this sanitizer
   assert.ok(!/[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/.test(result));
   assert.deepEqual(fencedJson(result), { name: 'AdaLovelace', c: null });
 });

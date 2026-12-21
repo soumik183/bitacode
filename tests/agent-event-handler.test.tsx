@@ -160,8 +160,17 @@ test('reasoning archives once above the reply with its elapsed time', async () =
     );
   };
 
+  // The three events fire in one tick; advance the clock deterministically
+  // so the archived elapsed time is measurable instead of same-ms zero.
+  const realNow = Date.now;
+  let tick = realNow();
+  Date.now = () => (tick += 250);
   const { lastFrame } = render(<Harness />);
-  await waitFor(() => state.thinkingArchived && state.startedAt === null);
+  try {
+    await waitFor(() => state.thinkingArchived && state.startedAt === null);
+  } finally {
+    Date.now = realNow;
+  }
   const frame = await waitForFrame(lastFrame, (f) => /Thought/.test(f) && /Hello back/.test(f));
 
   assert.equal(state.thinkingArchived, true);

@@ -24,7 +24,9 @@ const MAX_TEXT_LENGTH = 20_000;
 const MAX_LABEL_LENGTH = 80;
 const MAX_FILE_BYTES = 1_000_000;
 // C0 controls except tab (0x09) and newline (0x0A), plus DEL and the C1 range.
+// eslint-disable-next-line no-control-regex -- matching control chars is the point of this sanitizer
 const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
+// eslint-disable-next-line no-control-regex -- matching control chars is the point of this sanitizer
 const ALL_CONTROL_CHARS = /[\u0000-\u001F\u007F-\u009F]/g;
 function failure(error) {
     return { ok: false, error };

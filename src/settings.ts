@@ -37,7 +37,8 @@ function isCompactThreshold(value: unknown): value is number {
 }
 
 function isThemeName(value: unknown): value is ThemeName {
-  return typeof value === 'string' && (THEME_NAMES as readonly string[]).includes(value);
+  return typeof value === 'string'
+    && ((THEME_NAMES as readonly string[]).includes(value) || value === 'custom');
 }
 
 export interface UiSettings {
@@ -46,8 +47,10 @@ export interface UiSettings {
   /** Enable terminal mouse reporting; a left click toggles the thinking block. */
   mouseClicks: boolean;
   /**
-   * @deprecated Thinking expansion is now driven by the provider, so this flag
-   * is read for backwards compatibility and otherwise ignored.
+   * Auto-expand the thinking block while reasoning is live (and fold it back
+   * to a one-line header when reasoning ends). Off by default: the block
+   * stays collapsed while thinking works; click or Ctrl+T opens it manually,
+   * and a manual toggle wins for the rest of that phase either way.
    */
   expandThinking?: boolean;
   /** Last selected reasoning variant, so the footer survives restarts. */
@@ -101,6 +104,7 @@ export interface UiSettings {
 export const DEFAULT_SETTINGS: UiSettings = {
   animations: true,
   mouseClicks: true,
+  expandThinking: false,
   variant: DEFAULT_VARIANT,
   approvalMode: 'manual',
   compactThreshold: COMPACT_THRESHOLD_DEFAULT,
@@ -176,6 +180,7 @@ export function loadSettings(): UiSettings {
     return {
       animations: parsed.animations !== false,
       mouseClicks: parsed.mouseClicks !== false,
+      expandThinking: parsed.expandThinking === true,
       variant: VARIANTS.some((item) => item.id === parsed.variant)
         ? (parsed.variant as string)
         : DEFAULT_VARIANT,

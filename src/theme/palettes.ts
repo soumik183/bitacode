@@ -1,4 +1,4 @@
-import { THEME_NAMES, type Theme, type ThemeName } from './types.js';
+import { THEME_NAMES, type BuiltinThemeName, type Theme, type ThemeName } from './types.js';
 import black from './themes/black.js';
 import midnight from './themes/midnight.js';
 import moss from './themes/moss.js';
@@ -20,8 +20,8 @@ const sandAudited: Theme = {
   info: '#2d6a75',
 };
 
-/** The immutable set of palettes, keyed by the name shown in Settings. */
-export const themes: Record<ThemeName, Theme> = {
+/** The immutable set of built-in palettes, keyed by the name shown in Settings. */
+export const themes: Record<BuiltinThemeName, Theme> = {
   black,
   midnight,
   dark,
@@ -29,9 +29,17 @@ export const themes: Record<ThemeName, Theme> = {
   sand: sandAudited,
   moss,
   'high-contrast': highContrast,
-  // Replaced at startup when a valid user theme file is discovered.
-  custom: dark,
 };
+
+/**
+ * Palette names a picker should offer: built-ins first, then 'custom' only
+ * once a user theme file has actually been registered — never a placeholder.
+ */
+export function selectableThemeNames(): ThemeName[] {
+  return Object.prototype.hasOwnProperty.call(customThemes, 'custom')
+    ? [...THEME_NAMES, 'custom']
+    : [...THEME_NAMES];
+}
 
 /** One-line character note per palette, shown in the theme picker. */
 export const THEME_TAGLINES: Record<ThemeName, string> = {
@@ -56,7 +64,7 @@ export function getTheme(name?: string): Theme {
     return customThemes[name];
   }
   return typeof name === 'string' && (THEME_NAMES as readonly string[]).includes(name)
-    ? themes[name as ThemeName]
+    ? themes[name as BuiltinThemeName]
     : themes.black;
 }
 

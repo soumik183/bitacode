@@ -8,6 +8,22 @@ test('thinking expands automatically when reasoning starts', () => {
   assert.deepEqual(result, { expanded: true, pinned: false });
 });
 
+test('with autoOpen off a new phase starts collapsed, pin cleared', () => {
+  const result = nextThinkingExpansion({ active: true, wasActive: false, pinned: true, expanded: true, autoOpen: false });
+  assert.deepEqual(result, { expanded: false, pinned: false });
+});
+
+test('with autoOpen off a manual toggle still wins when reasoning ends', () => {
+  // User clicked the block open mid-phase (pinned), then thinking ends.
+  const result = nextThinkingExpansion({ active: false, wasActive: true, pinned: true, expanded: true, autoOpen: false });
+  assert.deepEqual(result, { expanded: true, pinned: true });
+});
+
+test('with autoOpen off an untouched block stays collapsed at phase end', () => {
+  const result = nextThinkingExpansion({ active: false, wasActive: true, pinned: false, expanded: false, autoOpen: false });
+  assert.deepEqual(result, { expanded: false, pinned: false });
+});
+
 test('thinking collapses to the plain header when reasoning ends', () => {
   const result = nextThinkingExpansion({ active: false, wasActive: true, pinned: false, expanded: true });
   assert.deepEqual(result, { expanded: false, pinned: false });
@@ -31,10 +47,13 @@ test('nothing changes while the phase state is stable', () => {
   assert.deepEqual(idleResult, { expanded: true, pinned: false });
 });
 
-test('expanded thinking height counts every reasoning line', () => {
-  // Expanded shows all lines: header + marginTop + 40 content rows + marginBottom.
+test('expanded thinking height counts every line that fits the terminal', () => {
   const text = Array.from({ length: 40 }, (_, i) => `line ${i} with some content here`).join('\n');
-  assert.equal(thinkingBlockHeight(text, true, 80, 24), 43);
+  // Roomy terminal: header + marginTop + 40 content rows + marginBottom.
+  assert.equal(thinkingBlockHeight(text, true, 80, 60), 43);
+  // 24-row terminal: content is capped at rows-4 = 20 (plus header/margins 3),
+  // leaving the rest to the "more chars" footer instead of eating the frame.
+  assert.equal(thinkingBlockHeight(text, true, 80, 24), 23);
 });
 
 test('thinking height tracks collapsed, short and empty blocks', () => {

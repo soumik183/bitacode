@@ -77,7 +77,7 @@ function rulesFor(language) {
         case 'jsx':
             return [
                 ANSI,
-                { name: 'comment', source: `${LINE_COMMENT}|${BLOCK_COMMENT}`, color: 'comment', dim: true },
+                { name: 'comment', source: `${LINE_COMMENT}|${BLOCK_COMMENT}`, color: 'comment' },
                 { name: 'string', source: `${DOUBLE}|${SINGLE}|${BACKTICK}`, color: 'string' },
                 { name: 'keyword', source: words(JS_KEYWORDS), color: 'keyword', bold: true },
                 { name: 'literal', source: words(JS_LITERALS), color: 'literal' },
@@ -95,7 +95,7 @@ function rulesFor(language) {
         case 'bash':
             return [
                 ANSI,
-                { name: 'comment', source: HASH_COMMENT, color: 'comment', dim: true },
+                { name: 'comment', source: HASH_COMMENT, color: 'comment' },
                 { name: 'string', source: `${DOUBLE}|${SINGLE}`, color: 'string' },
                 { name: 'keyword', source: words(SH_KEYWORDS), color: 'keyword', bold: true },
                 { name: 'literal', source: words(SH_LITERALS), color: 'literal' },
@@ -105,7 +105,7 @@ function rulesFor(language) {
         case 'python':
             return [
                 ANSI,
-                { name: 'comment', source: HASH_COMMENT, color: 'comment', dim: true },
+                { name: 'comment', source: HASH_COMMENT, color: 'comment' },
                 { name: 'string', source: `${TRIPLE}|${DOUBLE}|${SINGLE}`, color: 'string' },
                 { name: 'keyword', source: words(PY_KEYWORDS), color: 'keyword', bold: true },
                 { name: 'literal', source: words(PY_LITERALS), color: 'literal' },
@@ -115,7 +115,7 @@ function rulesFor(language) {
         case 'markdown':
             return [
                 ANSI,
-                { name: 'fence', source: '^[ \\t]*```[^\\n]*', color: 'comment', dim: true },
+                { name: 'fence', source: '^[ \\t]*```[^\\n]*', color: 'comment' },
                 { name: 'heading', source: '^#{1,6}[ \\t]+[^\\n]*', color: 'heading', bold: true },
                 { name: 'bold', source: '\\*\\*[^*\\n]+\\*\\*', bold: true },
                 { name: 'link', source: '\\[[^\\]\\n]+\\]\\([^)\\n]+\\)', color: 'key' },
@@ -207,12 +207,24 @@ function toLines(tokens) {
  * result cannot make highlighting expensive; `options.maxChars` overrides the
  * cap. Pass `language` as a file path or hint (see `detectLanguage`).
  */
+/**
+ * Strip ANSI escapes and C0/C1 controls (newlines/tabs survive) from
+ * untrusted text — file and shell output must never smuggle terminal
+ * control sequences into the frame.
+ */
+export function stripControlChars(value) {
+    return String(value ?? '')
+        // eslint-disable-next-line no-control-regex -- stripping ANSI escapes is the point
+        .replace(/\u001b\[[0-9;?]*[A-Za-z]|\u001b\][^\u0007\u001b]*(\u0007|\u001b\\)/g, '')
+        // eslint-disable-next-line no-control-regex -- stripping control chars is the point
+        .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '');
+}
 export function highlightCode(code, language = 'text', options = {}) {
     if (typeof code !== 'string')
         throw new TypeError('highlightCode expects a string');
     const requested = options.maxChars ?? MAX_HIGHLIGHT_CHARS;
     const cap = Number.isFinite(requested) && requested > 0 ? Math.floor(requested) : MAX_HIGHLIGHT_CHARS;
-    const text = code.length > cap ? code.slice(0, cap) : code;
+    const text = stripControlChars(code.length > cap ? code.slice(0, cap) : code);
     const resolved = normalizeLanguage(language);
     const colors = colorsFor(options.palette ?? getTheme());
     if (resolved === 'text')
@@ -260,6 +272,6 @@ export function safeHighlight(code, language, options) {
         return highlightCode(code, language, options);
     }
     catch {
-        return String(code ?? '').split('\n').map((text) => [{ text }]);
+        return stripControlChars(String(code ?? '')).split('\n').map((text) => [{ text }]);
     }
 }

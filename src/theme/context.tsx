@@ -30,3 +30,4 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ name, children }) 
 export function useTheme(): Theme {
   return useContext(ThemeContext) ?? getTheme();
 }
+

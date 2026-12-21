@@ -415,6 +415,7 @@ function escapeXml(value: string): string {
 /** Collapse control characters and whitespace so the block stays one line per field. */
 function oneLine(value: string): string {
   return String(value ?? '')
+    // eslint-disable-next-line no-control-regex -- matching control chars is the point of this sanitizer
     .replace(/\u001b\[[0-9;]*[A-Za-z]/g, '')
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/\s+/g, ' ')

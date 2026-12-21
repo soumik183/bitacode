@@ -82,6 +82,7 @@ function isValidText(value: unknown, maxLength: number): value is string {
     typeof value === 'string' &&
     value.trim().length > 0 &&
     value.length <= maxLength &&
+    // eslint-disable-next-line no-control-regex -- matching control chars is the point of this sanitizer
     !/[\u0000-\u001f\u007f]/.test(value)
   );
 }
@@ -151,6 +152,8 @@ function usablePatterns(value: unknown, label: string): string[] {
  */
 export function parseProviderPolicy(value: unknown): ProviderPolicy {
   try {
+    // No policy configured at all: permissive default, not deny-all.
+    if (value === undefined) return {};
     if (value === null || typeof value !== 'object' || Array.isArray(value)) {
       // A configured-but-malformed policy must never silently widen access.
       logger.warn('Malformed provider policy; denying all models');

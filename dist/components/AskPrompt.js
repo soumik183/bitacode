@@ -1,10 +1,16 @@
 import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { Box, Text, useInput } from 'ink';
 import { useTheme } from '../theme.js';
 import { LeftBar } from './LeftBar.js';
 import { HintLine } from './Dialog.js';
 import { stripMouseReports } from '../utils/mouse.js';
+/** Cursor starts on the agent's recommendation when one is marked. */
+function recommendedIndex(question) {
+    const options = question?.options ?? [];
+    const found = options.findIndex((option) => option.recommended);
+    return found > 0 ? found : 0;
+}
 /** Marker shown next to the agent's own recommendation. */
 const RECOMMENDED_TAG = 'recommended';
 /** Marker shown for a chosen option in multi-select mode. */
@@ -50,16 +56,16 @@ export function askPromptHint({ typing, hasOptions, canType, multiple }) {
  *  - typing is always allowed unless the question sets allow_free_text false
  *  - a progress line makes a multi-question ask feel bounded
  */
-export const AskPrompt = ({ questions, columns, compact = false, embedded = false, onRespond }) => {
+export const AskPrompt = ({ questions, columns, compact = false, embedded = false, onHintState, onRespond }) => {
     const theme = useTheme();
     const [index, setIndex] = useState(0);
     const [answers, setAnswers] = useState({});
-    const [cursor, setCursor] = useState(0);
+    const [cursor, setCursor] = useState(() => recommendedIndex(questions[0]));
     // useInput closes over the render it was registered in, so a fast
     // "down then enter" sequence could commit the previously highlighted
     // option. Mirror the cursor in a ref that updates synchronously and read
     // that inside the key handler.
-    const cursorRef = useRef(0);
+    const cursorRef = useRef(recommendedIndex(questions[0]));
     const moveCursor = (next) => {
         cursorRef.current = next;
         setCursor(next);
@@ -83,6 +89,15 @@ export const AskPrompt = ({ questions, columns, compact = false, embedded = fals
     // Fit the terminal: an old 20-column floor overflowed narrow/zoomed screens.
     const cols = Number.isFinite(columns) ? Math.max(1, Math.floor(columns)) : 80;
     const width = Math.max(1, cols - 8);
+    // Keep an embedding Dialog's hint honest while typing / between questions.
+    useEffect(() => {
+        onHintState?.({
+            typing,
+            hasOptions,
+            canType,
+            multiple: Boolean(question?.multiple),
+        });
+    }, [typing, index, onHintState, hasOptions, canType, question]);
     const currentAnswer = () => {
         if (question?.multiple && pickedRef.current.length > 0) {
             return pickedRef.current
@@ -103,7 +118,7 @@ export const AskPrompt = ({ questions, columns, compact = false, embedded = fals
         if (index + 1 < total) {
             // Advance to the next question and reset its own input state.
             setIndex(index + 1);
-            moveCursor(0);
+            moveCursor(recommendedIndex(questions[index + 1]));
             setTyping(false);
             setDraft('');
             setPickedNow([]);
@@ -173,8 +188,9 @@ export const AskPrompt = ({ questions, columns, compact = false, embedded = fals
                         : [...previous, optionIndex]);
                 }
                 else {
+                    // Numbers move the highlight; Enter commits. (The hint promises
+                    // "1-9 pick · enter send" — instant-commit contradicted it.)
                     moveCursor(optionIndex);
-                    commit(options[optionIndex].label);
                 }
             }
             return;
@@ -208,17 +224,25 @@ export const AskPrompt = ({ questions, columns, compact = false, embedded = fals
     // them to a single star there while keeping the word on roomy screens.
     const showRecommendedText = cols >= 48;
     const gap = compact ? 0 : 1;
-    return (_jsx(LeftBar, { color: theme.accent, marginTop: gap, marginBottom: gap, children: _jsxs(Box, { flexDirection: "column", children: [!embedded && (_jsxs(Box, { flexDirection: "row", justifyContent: "space-between", overflow: "hidden", children: [_jsxs(Text, { wrap: "truncate-end", children: [_jsx(Text, { color: theme.accent, bold: true, children: "\u25C6 " }), _jsx(Text, { color: theme.accent, bold: true, children: "Agent question" })] }), total > 1 ? (_jsxs(Text, { color: theme.dim, wrap: "truncate-end", children: [_jsx(Text, { color: theme.success, children: '●'.repeat(index) }), _jsx(Text, { color: theme.accent, children: '◉' }), _jsx(Text, { color: theme.dim, children: '○'.repeat(Math.max(0, total - index - 1)) }), _jsx(Text, { color: theme.dim, children: `  ${index + 1}/${total}` })] })) : null] })), _jsx(Text, { color: theme.text, bold: true, wrap: "truncate-end", children: question.question }), question.context && (_jsx(Text, { color: theme.dim, wrap: "truncate-end", children: clampText(question.context, width) })), hasOptions && (_jsx(Box, { flexDirection: "column", marginTop: gap, children: options.map((option, optionIndex) => {
-                        const active = !typing && optionIndex === cursor;
-                        const isPicked = question.multiple ? picked.includes(optionIndex) : active;
-                        const recWidth = option.recommended
-                            ? showRecommendedText ? RECOMMENDED_TAG.length + 2 : 2
-                            : 0;
-                        // Reserve only what this specific line actually draws, so long
-                        // labels keep as much room as the terminal allows.
-                        const labelMax = Math.max(1, cols - GUTTER - indent - recWidth);
-                        return (_jsxs(Box, { flexDirection: "column", backgroundColor: active ? theme.surfaceAlt : undefined, paddingRight: 1, children: [_jsxs(Text, { wrap: "truncate-end", children: [_jsx(Text, { color: isPicked ? theme.accent : theme.dim, children: `${active ? '❯' : ' '} ` }), multiple && (_jsx(Text, { color: isPicked ? theme.accent : theme.dim, children: `${isPicked ? CHECKED : UNCHECKED} ` })), _jsx(Text, { color: theme.dim, children: `${optionIndex + 1}. ` }), _jsx(Text, { color: active ? theme.text : theme.muted, bold: active, children: clampText(option.label, labelMax) }), option.recommended && (_jsx(Text, { color: theme.success, children: showRecommendedText ? `  ${RECOMMENDED_TAG}` : ' ★' }))] }), active && option.description && (_jsx(Text, { color: theme.dim, wrap: "truncate-end", children: `${' '.repeat(indent)}${clampText(option.description, Math.max(1, cols - GUTTER - indent))}` }))] }, `${option.label}-${optionIndex}`));
-                    }) })), typing && (_jsx(Box, { marginTop: gap, children: _jsxs(Text, { children: [_jsx(Text, { color: theme.accent, children: '> ' }), _jsx(Text, { color: theme.text, children: draft }), _jsx(Text, { inverse: true, children: ' ' })] }) })), !embedded && (_jsx(Box, { marginTop: gap, children: _jsx(HintLine, { compact: compact, hint: askPromptHint({
+    // Window long option lists around the cursor so every selectable option
+    // is reachable without painting off-screen (and still selectable blind).
+    const MAX_VISIBLE_OPTIONS = compact ? 5 : 8;
+    const windowStart = options.length > MAX_VISIBLE_OPTIONS
+        ? Math.min(Math.max(0, cursor - Math.floor(MAX_VISIBLE_OPTIONS / 2)), options.length - MAX_VISIBLE_OPTIONS)
+        : 0;
+    const visibleOptions = options.slice(windowStart, windowStart + MAX_VISIBLE_OPTIONS);
+    return (_jsx(LeftBar, { color: theme.accent, marginTop: gap, marginBottom: gap, children: _jsxs(Box, { flexDirection: "column", children: [!embedded && (_jsxs(Box, { flexDirection: "row", justifyContent: "space-between", overflow: "hidden", children: [_jsxs(Text, { wrap: "truncate-end", children: [_jsx(Text, { color: theme.accent, bold: true, children: "\u25C6 " }), _jsx(Text, { color: theme.accent, bold: true, children: "Agent question" })] }), total > 1 ? (_jsxs(Text, { color: theme.dim, wrap: "truncate-end", children: [_jsx(Text, { color: theme.success, children: '●'.repeat(index) }), _jsx(Text, { color: theme.accent, children: '◉' }), _jsx(Text, { color: theme.dim, children: '○'.repeat(Math.max(0, total - index - 1)) }), _jsx(Text, { color: theme.dim, children: `  ${index + 1}/${total}` })] })) : null] })), _jsx(Text, { color: theme.text, bold: true, wrap: "truncate-end", children: question.question }), question.context && (_jsx(Text, { color: theme.dim, wrap: "truncate-end", children: clampText(question.context, width) })), hasOptions && (_jsxs(Box, { flexDirection: "column", marginTop: gap, children: [windowStart > 0 && (_jsx(Text, { color: theme.dim, wrap: "truncate-end", children: `  ↑ ${windowStart} more above` })), visibleOptions.map((option, visibleIndex) => {
+                            const optionIndex = windowStart + visibleIndex;
+                            const active = !typing && optionIndex === cursor;
+                            const isPicked = question.multiple ? picked.includes(optionIndex) : active;
+                            const recWidth = option.recommended
+                                ? showRecommendedText ? RECOMMENDED_TAG.length + 2 : 2
+                                : 0;
+                            // Reserve only what this specific line actually draws, so long
+                            // labels keep as much room as the terminal allows.
+                            const labelMax = Math.max(1, cols - GUTTER - indent - recWidth);
+                            return (_jsxs(Box, { flexDirection: "column", backgroundColor: active ? theme.surfaceAlt : undefined, paddingRight: 1, children: [_jsxs(Text, { wrap: "truncate-end", children: [_jsx(Text, { color: isPicked ? theme.accent : theme.dim, children: `${active ? '❯' : ' '} ` }), multiple && (_jsx(Text, { color: isPicked ? theme.accent : theme.dim, children: `${isPicked ? CHECKED : UNCHECKED} ` })), _jsx(Text, { color: theme.dim, children: `${optionIndex + 1}. ` }), _jsx(Text, { color: active ? theme.text : theme.muted, bold: active, children: clampText(option.label, labelMax) }), option.recommended && (_jsx(Text, { color: theme.success, children: showRecommendedText ? `  ${RECOMMENDED_TAG}` : ' ★' }))] }), active && option.description && (_jsx(Text, { color: theme.dim, wrap: "truncate-end", children: `${' '.repeat(indent)}${clampText(option.description, Math.max(1, cols - GUTTER - indent))}` }))] }, `${option.label}-${optionIndex}`));
+                        }), options.length > windowStart + visibleOptions.length && (_jsx(Text, { color: theme.dim, wrap: "truncate-end", children: `  ↓ ${options.length - windowStart - visibleOptions.length} more below` }))] })), typing && (_jsx(Box, { marginTop: gap, children: _jsxs(Text, { children: [_jsx(Text, { color: theme.accent, children: '> ' }), _jsx(Text, { color: theme.text, children: draft }), _jsx(Text, { inverse: true, children: ' ' })] }) })), !embedded && (_jsx(Box, { marginTop: gap, children: _jsx(HintLine, { compact: compact, hint: askPromptHint({
                             typing,
                             hasOptions,
                             canType,

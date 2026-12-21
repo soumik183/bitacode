@@ -1,4 +1,4 @@
-/** The palette names a user can select. Order drives the settings cycle. */
+/** Built-in palette names. Order drives the settings cycle. */
 export const THEME_NAMES = [
   'black',
   'midnight',
@@ -7,11 +7,16 @@ export const THEME_NAMES = [
   'sand',
   'moss',
   'high-contrast',
-  /** Filled from a user theme file via registerCustomTheme(). */
-  'custom',
 ] as const;
 
-export type ThemeName = (typeof THEME_NAMES)[number];
+export type BuiltinThemeName = (typeof THEME_NAMES)[number];
+
+/**
+ * A selectable theme: a built-in, or 'custom' when a user theme file was
+ * discovered and registered via registerCustomTheme(). 'custom' is only
+ * listed in pickers once registered (see selectableThemeNames()).
+ */
+export type ThemeName = BuiltinThemeName | 'custom';
 
 /**
  * Every palette exposes the same 15 semantic colour keys. Values are hex

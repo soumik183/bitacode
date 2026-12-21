@@ -89,7 +89,7 @@ test('bare urls are coloured', () => {
   assert.ok(elements(node).some((e) => e.props.color === theme.info && textOf(e) === 'https://example.com/x'));
 });
 
-const YELLOW = '#facc15';
+const YELLOW = theme.accent;
 const GREEN = theme.success;
 
 test('unordered and ordered lists use yellow, bold markers', () => {

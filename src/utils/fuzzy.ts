@@ -169,7 +169,7 @@ export function fuzzyFilter<T>(
         alias = '';
       }
       // Alias matches score lower so the visible label still wins ties.
-      const aliasMatch = fuzzyMatch(query, alias);
+      const aliasMatch = aliasTightMatch(query, alias);
       if (aliasMatch) best = { score: aliasMatch.score / 2, indices: [] };
     }
     if (best) out.push({ item, score: best.score, indices: best.indices, order: index } as FuzzyResult<T> & { order: number });
@@ -180,6 +180,32 @@ export function fuzzyFilter<T>(
     return (a as FuzzyResult<T> & { order: number }).order - (b as FuzzyResult<T> & { order: number }).order;
   });
   return limit > 0 ? out.slice(0, limit) : out;
+}
+
+/**
+ * Alias (keyword/description) matching is stricter than label matching: a
+ * plain term must match inside ONE word, either as a contiguous substring
+ * or as a subsequence finishing at that word's end. Loose cross-word
+ * subsequences ("cfg" scattered over "code … findings … agent") would
+ * otherwise pollute every palette search. Other term kinds keep the
+ * whole-alias fuzzyMatch behaviour.
+ */
+function aliasTightMatch(query: string, alias: string): FuzzyScore | null {
+  const terms = parseTerms(query);
+  if (terms.length === 1 && terms[0].kind === 'plain') {
+    const needle = terms[0].value.toLowerCase();
+    let best: FuzzyScore | null = null;
+    for (const word of alias.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)) {
+      const match = fuzzyScore(needle, word);
+      if (!match || match.indices.length === 0) continue;
+      const endsAtWordEnd = match.indices[match.indices.length - 1] === word.length - 1;
+      if (word.includes(needle) || endsAtWordEnd) {
+        if (!best || match.score > best.score) best = match;
+      }
+    }
+    return best;
+  }
+  return fuzzyMatch(query, alias);
 }
 
 /** Render a label with matched characters wrapped in `[...]` for testing. */

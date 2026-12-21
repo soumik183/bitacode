@@ -71,7 +71,9 @@ function renderAtWidth(cols: number, props: PaletteProps) {
 }
 
 test('slash palette renders as a rounded card with command labels at full width', () => {
-  const items: PaletteItem[] = SLASH_COMMANDS.slice(0, 6).map((command) => ({
+  const items: PaletteItem[] = SLASH_COMMANDS.filter(
+    (command, index) => index < 6 || command.name === '/review',
+  ).map((command) => ({
     id: command.name,
     label: command.name,
     description: command.description,

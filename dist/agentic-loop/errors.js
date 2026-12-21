@@ -117,11 +117,14 @@ fallbackUserContent) {
     if (failureKind === 'permanent' &&
         status !== 400 && status !== 408 && status !== 409 && status !== 425 &&
         !rateMessage && !contextMessage) {
+        const reason = redactSecrets(msg).slice(0, 200) || 'unknown reason';
         return {
             handled: false,
             shouldAbort: false,
             silentRetry: false,
-            errorMessage: `Provider rejected the request: ${msg.slice(0, 200) || 'unknown reason'}`,
+            errorMessage: status === 404
+                ? `Model or endpoint not found — check the provider/model configuration. Provider said: ${reason}`
+                : `Provider rejected the request: ${reason}`,
         };
     }
     // Context window exceeded - force compaction (before generic 400 handling).
@@ -463,14 +466,18 @@ function repairToolArguments(args) {
     }
     return '{}';
 }
+/** Strip credential-shaped substrings from provider error text. */
+function redactSecrets(text) {
+    return text
+        .replace(/\bsk-[A-Za-z0-9_-]{2,}/g, '[redacted]')
+        .replace(/\bBearer\s+[A-Za-z0-9._-]{2,}/gi, 'Bearer [redacted]');
+}
 // One-line, secret-free reason for the final "could not recover" message.
 function shortErrorReason(errMsg) {
     const text = typeof errMsg === 'string' ? errMsg.replace(/\s+/g, ' ').trim() : '';
     if (!text)
         return 'unknown 400 error';
-    const redacted = text
-        .replace(/\bsk-[A-Za-z0-9_-]{6,}/g, '[redacted]')
-        .replace(/Bearer\s+[A-Za-z0-9._-]{6,}/gi, 'Bearer [redacted]');
+    const redacted = redactSecrets(text);
     return redacted.length > 120 ? `${redacted.slice(0, 120)}…` : redacted;
 }
 // Remove orphaned tool result messages that don't have a matching tool_call_id.
@@ -536,9 +543,7 @@ function safeErrorMessage(errMsg, status) {
     if (typeof errMsg !== 'string')
         return fallback;
     const text = errMsg.replace(/\s+/g, ' ').trim();
-    const scrubbed = text
-        .replace(/\bsk-[A-Za-z0-9_-]{6,}/g, '[redacted]')
-        .replace(/\bBearer\s+[A-Za-z0-9._-]{6,}/gi, 'Bearer [redacted]');
+    const scrubbed = redactSecrets(text);
     const singleLine = scrubbed.startsWith('{') || scrubbed.startsWith('[')
         ? 'Unexpected response from provider.'
         : scrubbed;

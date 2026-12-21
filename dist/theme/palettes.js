@@ -18,7 +18,7 @@ const sandAudited = {
     success: '#466b38',
     info: '#2d6a75',
 };
-/** The immutable set of palettes, keyed by the name shown in Settings. */
+/** The immutable set of built-in palettes, keyed by the name shown in Settings. */
 export const themes = {
     black,
     midnight,
@@ -27,9 +27,16 @@ export const themes = {
     sand: sandAudited,
     moss,
     'high-contrast': highContrast,
-    // Replaced at startup when a valid user theme file is discovered.
-    custom: dark,
 };
+/**
+ * Palette names a picker should offer: built-ins first, then 'custom' only
+ * once a user theme file has actually been registered — never a placeholder.
+ */
+export function selectableThemeNames() {
+    return Object.prototype.hasOwnProperty.call(customThemes, 'custom')
+        ? [...THEME_NAMES, 'custom']
+        : [...THEME_NAMES];
+}
 /** One-line character note per palette, shown in the theme picker. */
 export const THEME_TAGLINES = {
     black: 'graphite · gold',

@@ -185,11 +185,13 @@ test('importSessionFile requires the source to be a regular file', () => {
 
 test('importSessionFile rejects an oversized source before reading it', () => {
   const source = path.join(sourceDir, 'huge.json');
+  fs.writeFileSync(source, '');
   fs.truncateSync(source, 50 * 1024 * 1024 + 1);
   const result = importSessionFile(source, importOptions());
   assert.equal(result.ok, false);
   if (!result.ok) assert.match(result.error, /50MB/);
-  assert.deepEqual(fs.readdirSync(sessionsDir), []);
+  // A rejected import must not create the destination directory at all.
+  assert.equal(fs.existsSync(sessionsDir), false);
 });
 
 test('a traversal id cannot write outside sessionsDir', () => {
@@ -222,5 +224,5 @@ test('garbage sources return errors instead of throwing', () => {
   const source = sourceFile('\u0000\u0001 not json');
   const result = importSessionFile(source, importOptions({ newId: 'bad id' }));
   assert.equal(result.ok, false);
-  assert.deepEqual(fs.readdirSync(sessionsDir), []);
+  assert.equal(fs.existsSync(sessionsDir), false);
 });

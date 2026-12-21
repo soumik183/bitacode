@@ -12,13 +12,14 @@ import { fileURLToPath } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { render } from 'ink';
 import { Command } from 'commander';
+import leven from 'leven';
 import { App } from './App.js';
 import { ErrorBoundary } from './components/ErrorBoundary.js';
 import { getTheme, registerCustomTheme } from './theme.js';
 import { discoverThemeFiles } from './theme/discovery.js';
 import { loadSettings, saveSettings } from './settings.js';
 import { logger } from './utils/logger.js';
-import { installStableRenderer, installTerminalRestore } from './utils/stable-render.js';
+import { installStableRenderer, installTerminalRestore, setStableRendererBg } from './utils/stable-render.js';
 import { checkForUpdate, clearUpdateCache, installUpdate } from './utils/version-check.js';
 import { formatInstalled, formatInstallFailure, formatUpdateAvailable, formatUpdateNotice, formatUpdateUnavailable, formatUpToDate, } from './utils/cli-update-format.js';
 import { ConfigureComponent, InitComponent, writeConfig, writeInitConfig, detectConfigFromEnvironment } from './config.js';
@@ -34,8 +35,10 @@ import { createWorktree, listWorktrees, removeWorktree } from './utils/worktree.
 import { runMcpCommand } from './commands/mcp.js';
 import { getAllProviders } from './providers/index.js';
 import { getRuntimeConfig, loadRuntimeConfig } from './runtime-config.js';
-import { activeAccount, addAccount, exportAccounts, importAccounts, loadAccounts, redactAccount, switchAccount, } from './utils/accounts.js';
-import { addSchedule, dueTasks, loadSchedule, parseInterval, removeSchedule } from './utils/schedule.js';
+import { activeAccount, addAccount, exportAccounts, importAccounts, loadAccounts, redactAccount, removeAccount, switchAccount, } from './utils/accounts.js';
+import { addSchedule, dueTasks, loadSchedule, markRun, parseInterval, removeSchedule } from './utils/schedule.js';
+import { HOOK_EVENTS, loadHooks } from './utils/hooks.js';
+import { isProjectTrusted } from './utils/project-trust.js';
 import { createSnapshot, deleteSnapshot, isGitRepo, listSnapshots, restoreSnapshot, } from './utils/vcs-snapshot.js';
 // A rejected promise in a background fetch should be logged, not kill the TUI.
 process.on('unhandledRejection', (reason) => {
@@ -52,6 +55,10 @@ const packageJson = JSON.parse(readFileSync(path.join(__dirname, '..', 'package.
 // overwrite so nothing is blanked before it is drawn. Other writes (alt-screen,
 // mouse, OSC, logs) pass through untouched.
 const program = new Command();
+// Everything after a subcommand name belongs to that subcommand. Without
+// this, the root `--json`/`-p` options shadow subcommand flags (e.g.
+// `bitacode doctor --json` silently printed human text).
+program.enablePositionalOptions();
 /** Comma-separated CLI list, e.g. `read_file,glob`. */
 const commaList = (value) => value.split(',').map((part) => part.trim()).filter(Boolean);
 program
@@ -63,9 +70,9 @@ program
     .option('--session <id>', 'Resume a previous session by ID')
     .option('-p, --print <prompt>', 'Run one prompt non-interactively and exit')
     .option('--json', 'With -p: emit one JSON object per event on stdout')
-    .option('--approval <mode>', 'Approval mode for -p: manual, auto or yolo')
-    .option('--provider <id>', 'Override the configured provider')
-    .option('--model <id>', 'Override the configured model')
+    .option('--approval <mode>', 'Approval mode for -p: manual, acceptEdits, auto or yolo')
+    .option('--provider <id>', 'Override provider (with -p; in the TUI use /provider)')
+    .option('--model <id>', 'Override model (with -p; in the TUI use /model)')
     .option('--cwd <dir>', 'Run in this directory')
     .option('--max-iterations <n>', 'Cap loop iterations for -p', (value) => Number.parseInt(value, 10))
     .option('--save-session', 'With -p: also save the run as a session')
@@ -73,17 +80,51 @@ program
     .option('--allowed-tools <list>', 'With -p: comma-separated tool allowlist', commaList)
     .option('--exclude-tools <list>', 'With -p: comma-separated tool denylist', commaList)
     .option('-q, --quiet', 'With -p: suppress streamed text and tool lines on stderr')
-    .option('--timeout-ms <n>', 'With -p: per-request timeout in milliseconds', (value) => Number.parseInt(value, 10))
+    .option('--timeout-ms <n>', 'With -p: overall wall-clock cap for the whole run in milliseconds (checked between turns)', (value) => Number.parseInt(value, 10))
     .option('--max-budget-usd <n>', 'With -p: abort when estimated spend exceeds this many USD', (value) => Number.parseFloat(value))
     .option('--autoverify', 'Run project checks after a turn that changed files')
-    .action(async (options) => {
+    .argument('[prompt...]', 'Prompt words for a one-shot headless run (same as -p)')
+    .action(async (promptWords, options) => {
+    const positionalPrompt = Array.isArray(promptWords) ? promptWords.join(' ').trim() : '';
+    // A lone near-miss word (`bitacode doctro`) is a typo'd subcommand, not a
+    // prompt. Multi-word input is always treated as a prompt.
+    if (options.print === undefined && promptWords.length === 1 && positionalPrompt.length >= 6) {
+        const best = program.commands
+            .map((cmd) => ({ name: cmd.name(), distance: leven(positionalPrompt.toLowerCase(), cmd.name()) }))
+            .sort((a, b) => a.distance - b.distance)[0];
+        if (best && best.distance <= 2) {
+            console.error(`bitacode: unknown command '${promptWords[0]}'. Did you mean '${best.name}'?`);
+            console.error(`Run 'bitacode --help' for all commands.`);
+            process.exitCode = 1;
+            return;
+        }
+    }
     // Non-interactive mode: no Ink, no alternate screen, machine-readable exit code.
-    if (options.print) {
-        const approval = typeof options.approval === 'string' && ['manual', 'acceptEdits', 'auto', 'yolo'].includes(options.approval)
-            ? options.approval
-            : 'manual';
+    if (options.print !== undefined || positionalPrompt.length > 0) {
+        if (options.approval !== undefined && !['manual', 'acceptEdits', 'auto', 'yolo'].includes(String(options.approval))) {
+            console.error(`bitacode: unknown --approval mode '${options.approval}' (use manual, acceptEdits, auto or yolo)`);
+            process.exitCode = 2;
+            return;
+        }
+        const badNumber = (label, value, allowZero) => {
+            if (value === undefined)
+                return false;
+            const n = Number(value);
+            if (Number.isFinite(n) && (allowZero ? n >= 0 : n > 0))
+                return false;
+            console.error(`bitacode: --${label} must be a ${allowZero ? 'non-negative' : 'positive'} number, got '${String(value)}'`);
+            process.exitCode = 2;
+            return true;
+        };
+        if (badNumber('max-iterations', options.maxIterations, false))
+            return;
+        if (badNumber('timeout-ms', options.timeoutMs, true))
+            return;
+        if (badNumber('max-budget-usd', options.maxBudgetUsd, false))
+            return;
+        const approval = (typeof options.approval === 'string' ? options.approval : 'manual');
         const code = await runHeadless({
-            prompt: String(options.print),
+            prompt: String(options.print ?? positionalPrompt),
             json: Boolean(options.json),
             ...(options.cwd ? { cwd: options.cwd } : {}),
             ...(options.provider ? { provider: options.provider } : {}),
@@ -101,6 +142,46 @@ program
         });
         process.exitCode = code;
         return;
+    }
+    // --cwd applies to the TUI too; headless-only flags warn instead of
+    // silently vanishing so `bitacode --json` never looks like it worked.
+    if (options.cwd) {
+        try {
+            process.chdir(String(options.cwd));
+        }
+        catch (err) {
+            console.error(`bitacode: cannot enter ${options.cwd}: ${err instanceof Error ? err.message : String(err)}`);
+            process.exitCode = 1;
+            return;
+        }
+    }
+    const ignoredFlags = [];
+    if (options.provider)
+        ignoredFlags.push('--provider');
+    if (options.model)
+        ignoredFlags.push('--model');
+    if (options.approval !== undefined)
+        ignoredFlags.push('--approval');
+    if (options.json)
+        ignoredFlags.push('--json');
+    if (options.quiet)
+        ignoredFlags.push('-q/--quiet');
+    if (options.saveSession)
+        ignoredFlags.push('--save-session');
+    if (options.outputLastMessage)
+        ignoredFlags.push('--output-last-message');
+    if (options.allowedTools)
+        ignoredFlags.push('--allowed-tools');
+    if (options.excludeTools)
+        ignoredFlags.push('--exclude-tools');
+    if (options.maxIterations !== undefined)
+        ignoredFlags.push('--max-iterations');
+    if (options.timeoutMs !== undefined)
+        ignoredFlags.push('--timeout-ms');
+    if (options.maxBudgetUsd !== undefined)
+        ignoredFlags.push('--max-budget-usd');
+    if (ignoredFlags.length > 0) {
+        console.error(`bitacode: ignoring ${ignoredFlags.join(', ')} (only apply with -p; use /provider, /model and /settings in the TUI)`);
     }
     // Headless output must never be rewritten by the interactive renderer.
     installStableRenderer(process.stdout);
@@ -133,6 +214,7 @@ program
             // A broken theme file must not prevent the app from starting.
         }
     }
+    setStableRendererBg(getTheme(startupSettings.theme).bg);
     process.stdout.write(`\x1b]11;${getTheme(startupSettings.theme).bg}\x07`);
     process.stdout.write('\x1b[2J\x1b[H\x1b[?25l');
     // Default action - start the main app
@@ -168,6 +250,7 @@ program
         console.log('Configured Bitacode (global):');
         console.log(configPath);
         console.log(`${detected.provider} / ${detected.model}`);
+        console.log('Run bitacode to start.');
         return;
     }
     // Step 3: no key found — let the user pick a provider/model and enter a
@@ -182,6 +265,11 @@ program
     .option('--user', 'Write the shared user bitacode.jsonc')
     .option('--force', 'Overwrite an existing target file')
     .action((options) => {
+    if (options.force && !options.project && !options.user) {
+        console.error('--force needs --project or --user.');
+        process.exitCode = 1;
+        return;
+    }
     if (options.project || options.user) {
         if (options.project && options.user) {
             console.error('Choose only one of --project or --user.');
@@ -206,10 +294,21 @@ program
 // implicit help command is disabled here because the root has an action, so
 // register one explicitly.
 program
-    .command('help')
-    .description('Display help for bitacode')
-    .action(() => {
-    program.outputHelp();
+    .command('help [command]')
+    .description('Display help for bitacode or one subcommand')
+    .action((name) => {
+    if (!name) {
+        program.outputHelp();
+        return;
+    }
+    const cmd = program.commands.find((entry) => entry.name() === name);
+    if (!cmd) {
+        console.error(`bitacode: unknown command '${name}'`);
+        console.error(`Available: ${program.commands.map((entry) => entry.name()).join(', ')}`);
+        process.exitCode = 1;
+        return;
+    }
+    cmd.outputHelp();
 });
 program
     .command('update')
@@ -231,6 +330,11 @@ program
         }
         if (options.check) {
             console.log(formatUpdateAvailable(info.current, info.latest));
+            return;
+        }
+        if (options.global && options.local) {
+            console.error('Choose only one of --global or --local.');
+            process.exitCode = 1;
             return;
         }
         const scope = options.local ? 'local' : 'global';
@@ -275,20 +379,43 @@ program
     .description('Show, trust, untrust or dry-run project permission rules')
     .option('--json', 'Emit JSON')
     .action((args, options) => {
-    const parts = args && args.length > 0 ? args : ['show'];
-    process.exitCode = runPermissionsCommand(parts, { json: Boolean(options.json) });
+    const parts = [...(args ?? [])];
+    let json = Boolean(options.json);
+    const jsonAt = parts.indexOf('--json');
+    if (jsonAt >= 0) {
+        json = true;
+        parts.splice(jsonAt, 1);
+    }
+    process.exitCode = runPermissionsCommand(parts.length > 0 ? parts : ['show'], { json });
 });
 program
     .command('sessions [args...]')
     .description('List, inspect, replay, fork, rename, pin, archive, prune, delete or export saved sessions')
     .option('--json', 'Emit JSON')
     .option('--out <file>', 'For export: write to this file')
+    .option('--all', 'For list: include archived sessions')
+    .option('--keep-turns <n>', 'For prune: keep only the last N turns')
+    .option('--max-bytes <n>', 'For prune: cap transcript size in bytes')
     .action(async (args, options) => {
     // Variadic args so subcommands like `rename <id> <title...>` and
     // `export <id> md --out file.md` reach the command handler intact.
+    // With positional options, flags after the verb land in `args`, so fold
+    // a trailing --json back into the option the handler checks.
     const parts = [...(args ?? [])];
+    let json = Boolean(options.json);
+    const jsonAt = parts.indexOf('--json');
+    if (jsonAt >= 0) {
+        json = true;
+        parts.splice(jsonAt, 1);
+    }
     if (options.out)
         parts.push('--out', String(options.out));
+    if (options.all)
+        parts.push('--all');
+    if (options.keepTurns)
+        parts.push('--keep-turns', String(options.keepTurns));
+    if (options.maxBytes)
+        parts.push('--max-bytes', String(options.maxBytes));
     if (parts[0] === 'import') {
         try {
             if (!parts[1]) {
@@ -312,7 +439,7 @@ program
         }
         return;
     }
-    process.exitCode = await runSessionsCommand(parts, { json: Boolean(options.json) });
+    process.exitCode = await runSessionsCommand(parts, { json });
 });
 program
     .command('plugins [action] [name]')
@@ -345,6 +472,11 @@ program
         console.log(`Output style set to ${style.id}`);
         return;
     }
+    if (sub !== 'list') {
+        console.error(`Unknown styles action: ${sub}. Use list or set <id>.`);
+        process.exitCode = 1;
+        return;
+    }
     const styles = listOutputStyles();
     const active = loadSettings().outputStyle ?? 'default';
     if (options.json) {
@@ -356,6 +488,41 @@ program
         console.log(`${marker} ${style.id}  (${style.source})  ${style.description}`);
     }
 });
+// Hook configuration surface: list/validate without hand-reading JSONC.
+program
+    .command('hooks [action]')
+    .description('List or validate configured hooks (list|validate)')
+    .action((action = 'list') => {
+    const sub = String(action).toLowerCase();
+    if (sub !== 'list' && sub !== 'validate') {
+        console.error(`Unknown hooks action: ${sub}. Use list or validate.`);
+        process.exitCode = 1;
+        return;
+    }
+    const result = loadHooks({ cwd: process.cwd(), trusted: isProjectTrusted(process.cwd()) });
+    if (sub === 'validate') {
+        for (const error of result.errors)
+            console.error(error);
+        if (result.errors.length > 0) {
+            process.exitCode = 1;
+            return;
+        }
+        console.log(`Hooks configuration OK (${result.hooks.length} hook(s) from ${result.files.length} file(s)).`);
+        return;
+    }
+    for (const file of result.files)
+        console.log(`# ${file}`);
+    if (result.hooks.length === 0) {
+        console.log(`No hooks configured. Events: ${HOOK_EVENTS.join(', ')}. File: ~/.config/bitacode/hooks.json`);
+    }
+    for (const hook of result.hooks) {
+        console.log(`${hook.event}\t${hook.command || '(plugin handler)'}\t${hook.source}${hook.matcher ? `\tmatcher: ${hook.matcher}` : ''}`);
+    }
+    for (const error of result.errors)
+        console.error(error);
+    if (result.errors.length > 0)
+        process.exitCode = 1;
+});
 program
     .command('completion <shell>')
     .description('Print a shell completion script (bash, zsh or fish)')
@@ -365,7 +532,7 @@ program
         process.exitCode = 1;
         return;
     }
-    process.stdout.write(completionScript(shell));
+    process.stdout.write(completionScript(shell, 'bitacode', program.commands.map((cmd) => cmd.name())));
 });
 // Git worktree sandboxes — one isolated checkout per task.
 program
@@ -402,14 +569,20 @@ program
             const result = await createWorktree(name, options.base ? { baseRef: options.base } : {});
             if (!result.ok)
                 return fail(result.error);
-            console.log(options.json ? JSON.stringify(result.value, null, 2) : `Created ${result.value.path} (${result.value.branch})`);
+            if (options.json) {
+                console.log(JSON.stringify(result.value, null, 2));
+            }
+            else {
+                console.log(`Created ${result.value.path} (${result.value.branch})`);
+                console.log(`Work inside it with: cd ${result.value.path} && bitacode`);
+            }
             return;
         }
         if (action === 'remove') {
             const result = await removeWorktree(name, { force: Boolean(options.force) });
             if (!result.ok)
                 return fail(result.error);
-            console.log(options.json ? JSON.stringify({ removed: name }) : `Removed worktree ${name}`);
+            console.log(options.json ? JSON.stringify({ removed: name }) : `Removed worktree ${name} (branch bitacode/${name} deleted)`);
             return;
         }
         fail(`Unknown worktree action: ${action}. Use create, list or remove.`);
@@ -422,9 +595,17 @@ program
 program
     .command('mcp [args...]')
     .description('Manage MCP servers (list, add, remove, test, show)')
-    .action(async (args) => {
+    .option('--json', 'Emit JSON (list)')
+    .action(async (args, options) => {
     try {
-        process.exitCode = await runMcpCommand(args ?? [], { cwd: process.cwd() });
+        const parts = [...(args ?? [])];
+        let json = Boolean(options.json);
+        const jsonAt = parts.indexOf('--json');
+        if (jsonAt >= 0) {
+            json = true;
+            parts.splice(jsonAt, 1);
+        }
+        process.exitCode = await runMcpCommand(parts, { cwd: process.cwd(), json });
     }
     catch (error) {
         console.error(`MCP command failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -434,7 +615,7 @@ program
 // Opt-in multi-account credentials; the main config is left untouched.
 program
     .command('auth [action] [a] [b] [c]')
-    .description('Manage accounts: list|add|switch|active|export|import')
+    .description('Manage accounts: list|add|switch|remove|active|export|import')
     .option('--secrets', 'Include secret values when exporting')
     .option('--file <path>', 'JSON file to import')
     .action((action = 'list', a, b, c, options) => {
@@ -468,10 +649,35 @@ program
             case 'switch': {
                 if (!a)
                     return fail('Usage: bitacode auth switch <id>');
+                const existing = loadAccounts();
+                if (!existing.ok)
+                    return fail(existing.error);
+                const account = existing.value.find((entry) => entry.id === a);
+                if (!account)
+                    return fail(`No account with id ${a}. Run \`bitacode auth list\`.`);
+                const provider = getAllProviders().find((item) => item.id === account.provider);
+                if (!provider || provider.models.length === 0) {
+                    return fail(`Account ${a} uses unknown provider '${account.provider}'; not switching.`);
+                }
                 const result = switchAccount(a);
                 if (!result.ok)
                     return fail(result.error);
-                console.log(`Active account: ${result.value.id}`);
+                // The store alone changes nothing the agent uses: sync the choice
+                // into the user config so the next launch actually uses this key.
+                const model = provider.models[0].id;
+                writeConfig({ provider: account.provider, model, apiKey: account.apiKey }, 'user');
+                console.log(`Active account: ${result.value.id} (${account.provider} / ${model} written to user config)`);
+                return;
+            }
+            case 'remove': {
+                if (!a)
+                    return fail('Usage: bitacode auth remove <id>');
+                const result = removeAccount(a);
+                if (!result.ok)
+                    return fail(result.error);
+                console.log(result.value ? `Removed account ${a}` : `No account with id ${a}`);
+                if (!result.value)
+                    process.exitCode = 1;
                 return;
             }
             case 'active': {
@@ -509,7 +715,7 @@ program
 // Local recurring prompts. The store is managed here; running them is opt-in.
 program
     .command('schedule [action] [value] [interval]')
-    .description('Manage scheduled prompts (list|add|due|rm)')
+    .description('Manage scheduled prompts (list|add|due|run-due|rm)')
     .action(async (action = 'list', value, interval) => {
     const fail = (message) => {
         console.error(message);
@@ -552,7 +758,33 @@ program
             console.log(result.value ? `Removed ${value}` : `No schedule named ${value}`);
             return;
         }
-        fail(`Unknown schedule action: ${action}`);
+        if (action === 'run-due') {
+            const due = await dueTasks();
+            if (!due.ok)
+                return fail(due.error);
+            if (due.value.length === 0) {
+                console.log('No scheduled prompts are due.');
+                return;
+            }
+            let failed = 0;
+            for (const task of due.value) {
+                console.log(`Running ${task.id}: ${task.prompt}`);
+                const code = await runHeadless({ prompt: task.prompt, json: false, quiet: true });
+                if (code === 0) {
+                    const marked = await markRun(task.id);
+                    if (!marked.ok)
+                        console.error(`Could not record run for ${task.id}: ${marked.error}`);
+                }
+                else {
+                    failed++;
+                    console.error(`Scheduled prompt ${task.id} failed with exit code ${code}; left due for retry.`);
+                }
+            }
+            if (failed > 0)
+                process.exitCode = 1;
+            return;
+        }
+        fail(`Unknown schedule action: ${action}. Use list|add|due|run-due|rm.`);
     }
     catch (error) {
         fail(`Schedule command failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -629,8 +861,16 @@ program
     .action(async (provider, options) => {
     try {
         await loadRuntimeConfig();
-        const catalog = getAllProviders()
-            .filter((item) => !provider || item.id === provider)
+        const wanted = provider?.trim().toLowerCase();
+        const allProviders = getAllProviders();
+        if (wanted && !allProviders.some((item) => item.id.toLowerCase() === wanted)) {
+            console.error(`bitacode: unknown provider '${provider}'`);
+            console.error(`Available: ${allProviders.map((item) => item.id).join(', ')}`);
+            process.exitCode = 1;
+            return;
+        }
+        const catalog = allProviders
+            .filter((item) => !wanted || item.id.toLowerCase() === wanted)
             .map((item) => ({
             id: item.id,
             name: item.name,

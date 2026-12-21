@@ -78,12 +78,13 @@ test('custom-theme registration bumps a version and repaints an existing provide
     React.createElement(Probe)
   );
   const view = render(tree());
-  assert.equal(seen, themes.custom, 'custom starts on the placeholder palette');
+  assert.equal(seen, themes.black, 'unregistered custom falls back to black (no placeholder palette)');
+  assert.equal('custom' in themes, false, 'themes record holds built-ins only');
 
   assert.equal(registerCustomTheme('custom', palette), true);
   assert.equal(customThemeVersion, before + 1);
   view.rerender(tree());
-  assert.equal(seen, palette, 'the provider resolves the newly registered palette');
+  assert.deepEqual(seen, palette, 'the provider resolves the newly registered palette');
   view.unmount();
 });
 

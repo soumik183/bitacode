@@ -17,6 +17,7 @@ export interface McpCommandIO {
   out?: (s: string) => void;
   err?: (s: string) => void;
   cwd?: string;
+  json?: boolean;
 }
 
 interface McpServerEntry {
@@ -163,7 +164,7 @@ async function writeConfig(file: string, text: string): Promise<void> {
   }
 }
 
-function listServers(file: string, out: (s: string) => void, err: (s: string) => void): Promise<number> {
+function listServers(file: string, out: (s: string) => void, err: (s: string) => void, json = false): Promise<number> {
   return loadConfig(file).then((loaded) => {
     if (!loaded.ok) {
       err(loaded.message);
@@ -176,11 +177,15 @@ function listServers(file: string, out: (s: string) => void, err: (s: string) =>
       SOURCE: file,
     }));
     if (rows.length === 0) {
-      out('No MCP servers configured.');
+      out(json ? JSON.stringify({ servers: [] }) : 'No MCP servers configured.');
+      return 0;
+    }
+    if (json) {
+      out(JSON.stringify({ servers: rows }));
       return 0;
     }
     const headers = ['NAME', 'TYPE', 'ENABLED', 'SOURCE'] as const;
-    const widths = headers.map((header, index) =>
+    const widths = headers.map((header) =>
       Math.max(header.length, ...rows.map((row) => row[header].length)),
     );
     out(headers.map((header, index) => header.padEnd(widths[index])).join('  ').trimEnd());
@@ -351,7 +356,7 @@ export async function runMcpCommand(args: string[], io: McpCommandIO = {}): Prom
     const sub = (args[0] ?? 'list').toLowerCase();
     switch (sub) {
       case 'list':
-        return await listServers(file, out, err);
+        return await listServers(file, out, err, Boolean(io.json));
       case 'add':
         return await addServer(args, file, out, err);
       case 'remove':

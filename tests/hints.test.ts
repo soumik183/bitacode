@@ -16,11 +16,11 @@ test('busy and streaming contexts switch to abort and scroll', () => {
 });
 
 test('queue cue appears only for a positive, finite queue count', () => {
-  assert.equal(formatHints({ busy: true, queueCount: 3 }), 'Esc abort · ↑/↓ scroll · Tab queue 3');
-  assert.equal(formatHints({ streaming: true, queueCount: 1 }), 'Esc abort · ↑/↓ scroll · Tab queue 1');
+  assert.equal(formatHints({ busy: true, queueCount: 3 }), 'Esc abort · ↑/↓ scroll · Enter queue 3');
+  assert.equal(formatHints({ streaming: true, queueCount: 1 }), 'Esc abort · ↑/↓ scroll · Enter queue 1');
   for (const count of [0, -2, Number.NaN, Number.POSITIVE_INFINITY, 2.9]) {
     if (count === 2.9) {
-      assert.match(formatHints({ busy: true, queueCount: count }), /Tab queue 2/);
+      assert.match(formatHints({ busy: true, queueCount: count }), /Enter queue 2/);
     } else {
       assert.doesNotMatch(formatHints({ busy: true, queueCount: count }), /queue/);
     }
@@ -32,7 +32,7 @@ test('plan mode adds a badge in every context', () => {
   assert.equal(formatHints({ planMode: true }), `[PLAN] ${IDLE}`);
   assert.equal(
     formatHints({ busy: true, planMode: true, queueCount: 2 }),
-    '[PLAN] Esc abort · ↑/↓ scroll · Tab queue 2',
+    '[PLAN] Esc abort · ↑/↓ scroll · Enter queue 2',
   );
   assert.match(formatHints({ dialog: 'approval', planMode: true }), /^\[PLAN\] Esc close/);
 });
@@ -86,7 +86,7 @@ test('every usable width yields exactly one non-empty, bounded line', () => {
 
 test('compact context shortens each hint set', () => {
   assert.equal(formatHints({ compact: true }), 'Enter send · / commands · @ files');
-  assert.equal(formatHints({ busy: true, queueCount: 2, compact: true }), 'Esc abort · Tab queue 2');
+  assert.equal(formatHints({ busy: true, queueCount: 2, compact: true }), 'Esc abort · Enter queue 2');
   assert.equal(formatHints({ dialog: 'ask', compact: true }), 'Esc close · Enter select');
 });
 

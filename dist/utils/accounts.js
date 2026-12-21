@@ -93,6 +93,7 @@ function normalizeRecord(value) {
     if (typeof label !== 'string' || label.trim().length === 0) {
         return { ok: false, error: 'label must be a non-empty string' };
     }
+    // eslint-disable-next-line no-control-regex -- matching control chars is the point of this sanitizer
     const cleanLabel = label.replace(/[\u0000-\u001F\u007F-\u009F]+/g, ' ').trim().slice(0, 80);
     if (!cleanLabel)
         return { ok: false, error: 'invalid label' };
@@ -339,6 +340,25 @@ export function switchAccount(id, options) {
     }
 }
 /** The active account, or undefined for an empty store. */
+/** Remove an account by id. Returns false when no such account exists. */
+export function removeAccount(id, options) {
+    try {
+        const loaded = loadAccounts(options);
+        if (!loaded.ok)
+            return loaded;
+        const remaining = loaded.value.filter((account) => account.id !== id);
+        if (remaining.length === loaded.value.length)
+            return { ok: true, value: false };
+        // saveAccounts re-picks a valid activeId when the active account is gone.
+        const saved = saveAccounts(remaining, options);
+        if (!saved.ok)
+            return saved;
+        return { ok: true, value: true };
+    }
+    catch (err) {
+        return { ok: false, error: `Could not remove account ${id}: ${errorMessage(err)}` };
+    }
+}
 export function activeAccount(options) {
     try {
         const loaded = readStoreFile(storeFile(options));

@@ -36,7 +36,7 @@ import { TodoPanel, todoPanelRows } from './components/TodoPanel.js';
 import { SubAgentActivity, subAgentActivityRows, subAgentActivitySummary, upsertSubAgentActivity, } from './components/SubAgentActivity.js';
 import { SubAgentDetail } from './components/SubAgentDetail.js';
 import { listSubAgentRuns, loadSubAgentRun, } from './utils/subagent-store.js';
-import { ThemeProvider, useTheme, THEME_NAMES, getTheme, registerCustomTheme } from './theme/index.js';
+import { ThemeProvider, useTheme, getTheme, registerCustomTheme, selectableThemeNames } from './theme/index.js';
 import { loadSettings, saveSettings, STATUS_LINE_ITEMS, } from './settings.js';
 import { VARIANTS } from './variants.js';
 import { PromptInput, charWidth } from './components/PromptInput.js';
@@ -101,6 +101,7 @@ import { checkForUpdate, clearUpdateCache, installUpdate } from './utils/version
 import { clampScroll, maxScrollOffset, scrollAfterGrowth, sliceItemsToWindow, visibleRowWindow, } from './utils/scroll.js';
 import { clampIndex, composerTextWidth, finiteDim, frameRows, resolveLayout, splitLiveArea, transcriptFillerRows, } from './utils/layout.js';
 import { resolveItemRows } from './utils/transcript-rows.js';
+import { setStableRendererBg } from './utils/stable-render.js';
 import { scrollbarGeometry, scrollbarLines, SCROLLBAR_THUMB } from './utils/scrollbar.js';
 import { useAgentEventHandler } from './hooks/useAgentEventHandler.js';
 // Live conversation ids. Thinking and the streaming tail are appended to the
@@ -108,14 +109,29 @@ import { useAgentEventHandler } from './hooks/useAgentEventHandler.js';
 // any archived message (and so a click can still toggle a live thought).
 const LIVE_THINKING_ID = '__live_thinking';
 const LIVE_STREAM_ID = '__live_stream';
-// A streaming tail longer than this is clipped; completed lines already live
-// in the transcript, so only the unfinished edge needs to be on screen.
-const MAX_LIVE_STREAM_ROWS = 14;
 // Keep scrollback rendering light on long sessions and low-memory devices.
 const MAX_STATIC_ITEMS = 120;
 // Resumed sessions keep their full model context, but replay only the tail to
 // scrollback so a huge transcript does not flood the terminal at once.
 const MAX_REPLAY_MESSAGES = 100;
+/**
+ * Text-based row estimate for a card that has not been measured yet.
+ * The structural fallback (2 rows) badly undercounts tall cards, so the
+ * first scroll slice including a fresh card misjudges the window and the
+ * view flickers blank bands until measurement lands. Estimating from the
+ * node's text at the current width keeps the first slice nearly right.
+ */
+function estimateItemRows(node, columns) {
+    const text = nodeText(node);
+    if (!text.trim())
+        return 2;
+    const width = Math.max(10, Math.floor(columns) - 6);
+    let rows = 0;
+    for (const line of text.split('\n')) {
+        rows += Math.max(1, Math.ceil(displayCells(line) / width));
+    }
+    return Math.min(rows + 2, 200);
+}
 function fallbackItemRows(node) {
     if (!node)
         return 0;
@@ -143,7 +159,25 @@ const StaticEntry = React.memo(({ item, columns, onMeasure, onRef }) => {
         if (height > 0)
             onMeasure(item.id, height, item.node);
     }, [item.id, item.node, columns, onMeasure]);
-    return (_jsx(Box, { ref: setRef, flexDirection: "column", flexShrink: 0, children: _jsx(EntryErrorBoundary, { children: item.node }) }));
+    return (_jsx(Box, { ref: setRef, flexDirection: "column", flexShrink: 0, children: _jsx(EntryErrorBoundary, { resetKey: `${item.id}:${item.expanded === true}`, children: item.node }) }));
+});
+/**
+ * Live streaming entry. Its height is measured after paint (like static
+ * cards) instead of estimated from the source text: markdown rendering
+ * (syntax stripping, tables, fences) never matches a source-line estimate,
+ * and the old estimate-driven clipped preview misaligned and cut lines as
+ * the stream grew.
+ */
+const LiveStreamEntry = React.memo(({ children, onMeasure }) => {
+    const ref = React.useRef(null);
+    React.useEffect(() => {
+        if (!ref.current)
+            return;
+        const height = measureElement(ref.current).height;
+        if (height > 0)
+            onMeasure(height);
+    });
+    return _jsx(Box, { ref: ref, children: children });
 });
 // Empty-chat wordmark. It is rendered live (not into scrollback) so it can
 // disappear the moment the first message arrives.
@@ -259,43 +293,6 @@ function displayCells(text) {
     for (const ch of Array.from(text))
         cells += charWidth(ch);
     return cells;
-}
-// Limit streaming text to the free viewport rows. Count WRAPPED rows, not
-// logical lines: one long token with no newline can still wrap to many rows
-// and grow the frame (which pushes the composer off screen).
-function clipToRows(text, maxRows, columns) {
-    const budget = Math.max(1, maxRows);
-    const width = Math.max(1, columns);
-    const lines = text.split('\n');
-    const kept = [];
-    let rows = 0;
-    for (let index = lines.length - 1; index >= 0; index--) {
-        const line = lines[index];
-        const lineRows = Math.max(1, Math.ceil(displayCells(line) / width));
-        if (rows + lineRows > budget) {
-            // A single line longer than the whole viewport (a reply with no breaks,
-            // or a minified blob) must be clipped too, or the live area renders the
-            // entire string every frame and pushes the composer off screen.
-            if (kept.length === 0) {
-                const chars = Array.from(line);
-                const cellBudget = budget * width;
-                let used = 0;
-                let count = 0;
-                for (let i = chars.length - 1; i >= 0; i--) {
-                    const w = charWidth(chars[i]);
-                    if (used + w > cellBudget)
-                        break;
-                    used += w;
-                    count++;
-                }
-                kept.unshift(chars.slice(Math.max(0, chars.length - Math.max(1, count))).join(''));
-            }
-            break;
-        }
-        rows += lineRows;
-        kept.unshift(line);
-    }
-    return (kept.length > 0 ? kept : ['']).join('\n');
 }
 /** Wrapped display rows for a block of text at a fixed column width. */
 function wrappedRowCount(text, width) {
@@ -503,7 +500,7 @@ function buildHelpText(approvalMode) {
         `  Approval mode: ${approvalMode} (ctrl+, or alt+, to change)`,
     ].join('\n');
 }
-const SETTING_KEYS = ['animations', 'mouseClicks', 'approvalMode', 'theme', 'statusLine'];
+const SETTING_KEYS = ['animations', 'mouseClicks', 'expandThinking', 'approvalMode', 'theme', 'statusLine'];
 // Short intents shown beside each palette in the theme picker. Keep them brief
 // so names and swatches stay readable on narrow terminals.
 const THEME_INTENTS = {
@@ -516,6 +513,21 @@ const THEME_INTENTS = {
     'high-contrast': 'pure black/white · maximum contrast',
     custom: 'user theme',
 };
+/** Theme-slot colour per variant id — hardcoded hexes vanish on light palettes. */
+function variantThemeColor(id, theme) {
+    switch (id) {
+        case 'minimal':
+        case 'low':
+            return theme.info;
+        case 'medium':
+        case 'high':
+            return theme.accent;
+        case 'max':
+            return theme.success;
+        default:
+            return theme.muted;
+    }
+}
 function buildClient(config, apiKeyOverride) {
     // Delegates to the shared factory so headless mode and the TUI cannot drift.
     return createProviderClient(config, apiKeyOverride ? { apiKey: apiKeyOverride } : {});
@@ -523,6 +535,11 @@ function buildClient(config, apiKeyOverride) {
 // ─── Main App ───
 const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, updateNotice, version, settings, setSettings, }) => {
     const theme = useTheme();
+    // Keep the stable renderer's blank-row paint in sync with the palette so
+    // padded/erased rows never show the terminal default background.
+    useEffect(() => {
+        setStableRendererBg(theme.bg);
+    }, [theme.bg]);
     const { exit } = useApp();
     const { stdout } = useStdout();
     // A zoom burst can briefly report 0/undefined/NaN dimensions; clamp once at
@@ -550,6 +567,11 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
     const [userScroll, setUserScroll] = useState(0);
     const [viewportRows, setViewportRows] = useState(Math.max(1, rows - 8));
     const [measuredHeights, setMeasuredHeights] = useState({});
+    // Measured height of the live stream entry (0 = nothing measured yet).
+    const [liveStreamRowsMeasured, setLiveStreamRowsMeasured] = useState(0);
+    const handleMeasureLiveStream = useCallback((rows) => {
+        setLiveStreamRowsMeasured((prev) => (prev === rows ? prev : rows));
+    }, []);
     // Restored sessions are measured off-screen before the transcript is shown,
     // so a tall replay can never squeeze or overlap cards on the first frame.
     const [measuringTranscript, setMeasuringTranscript] = useState(false);
@@ -643,6 +665,12 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
     const [busyStartedAt, setBusyStartedAt] = useState(null);
     const [busyClock, setBusyClock] = useState(() => Date.now());
     const [isStreaming, setIsStreaming] = useState(false);
+    // Drop the measured stream height between turns so the next stream starts
+    // from the estimate instead of last turn's stale measurement.
+    useEffect(() => {
+        if (!isStreaming && liveStreamRowsMeasured !== 0)
+            setLiveStreamRowsMeasured(0);
+    }, [isStreaming, liveStreamRowsMeasured]);
     const [streamingText, setStreamingText] = useState('');
     // Decode rate is measured from delta length vs. wall clock, so it stays
     // honest when the provider bursts tokens in uneven chunks.
@@ -668,6 +696,9 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
     // focus, and are hidden whenever a dialog owns the frame.
     const [showShortcuts, setShowShortcuts] = useState(false);
     const shortcutGuardRef = useRef(false);
+    // Exact draft text for which the slash palette was Esc-dismissed. The
+    // palette reopens as soon as the text changes; the draft itself is kept.
+    const [paletteDismissedText, setPaletteDismissedText] = useState(null);
     const [showErrorPanel, setShowErrorPanel] = useState(false);
     // Live one-line hint/toast (retry, copy, background task completion, …).
     const [toast, setToast] = useState(null);
@@ -793,6 +824,15 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
     pendingAskRef.current = pendingAsk;
     const pendingApprovalRef = useRef(null);
     pendingApprovalRef.current = pendingApproval;
+    // Live hint state pushed up from AskPrompt so the Dialog legend tracks
+    // typing mode and question changes instead of freezing on question one.
+    const [askHintArgs, setAskHintArgs] = useState(null);
+    const handleAskHintState = useCallback((args) => {
+        setAskHintArgs((prev) => prev && prev.typing === args.typing && prev.hasOptions === args.hasOptions &&
+            prev.canType === args.canType && prev.multiple === args.multiple
+            ? prev
+            : args);
+    }, []);
     const settleAsk = useCallback((response) => {
         const entry = pendingAskRef.current;
         if (!entry)
@@ -800,15 +840,6 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
         pendingAskRef.current = null;
         entry.dispose?.();
         entry.resolve(response);
-        setPendingAsk(null);
-    }, []);
-    const rejectAsk = useCallback((reason) => {
-        const entry = pendingAskRef.current;
-        if (!entry)
-            return;
-        pendingAskRef.current = null;
-        entry.dispose?.();
-        entry.reject(reason ?? new Error('Question cancelled'));
         setPendingAsk(null);
     }, []);
     const settleApproval = useCallback((response) => {
@@ -819,14 +850,20 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
         entry.resolve(response);
         setPendingApproval(null);
     }, []);
-    const rejectApproval = useCallback((reason) => {
-        const entry = pendingApprovalRef.current;
-        if (!entry)
-            return;
-        pendingApprovalRef.current = null;
-        entry.reject(reason ?? new Error('Approval cancelled'));
-        setPendingApproval(null);
-    }, []);
+    // Unmount cleanup settles (never rejects) any prompt still on screen:
+    // approval → deny, ask → all-skipped. Rejecting here surfaced as unhandled
+    // rejections in hosts that tear the tree down mid-prompt.
+    const settlePendingPrompts = useCallback(() => {
+        const ask = pendingAskRef.current;
+        if (ask) {
+            settleAsk(ask.request.questions.map((question, entryIndex) => ({
+                id: question.id ?? `q${entryIndex + 1}`,
+                question: question.question,
+                answer: '',
+            })));
+        }
+        settleApproval('reject');
+    }, [settleAsk, settleApproval]);
     /** Open one ask/form prompt; reject a duplicate instead of overwriting it. */
     const openAsk = useCallback((request, signal) => new Promise((resolve, reject) => {
         if (pendingAskRef.current) {
@@ -1230,10 +1267,11 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
         }, 1000);
         return () => clearInterval(interval);
     }, [thinkingStartedAt]);
-    // Auto-expand while a reasoning phase is live, then fold back to a plain
-    // one-line "Thought" header when it ends. A manual toggle (ctrl+t or a
-    // click) wins until the next reasoning phase starts, so the panel never
-    // reopens under the user's cursor.
+    // While a reasoning phase is live the block stays open only when the
+    // expandThinking setting is on (off by default: it starts collapsed) and
+    // folds back to a one-line "Thought" header when the phase ends. A manual
+    // toggle (ctrl+t or a click) pins its state until the next phase starts,
+    // so the panel never reopens or collapses under the user's cursor.
     const reasoningActive = thinkingStartedAt !== null;
     const wasReasoningActiveRef = useRef(false);
     useEffect(() => {
@@ -1245,11 +1283,12 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
                 wasActive,
                 pinned: thinkingPinnedRef.current,
                 expanded,
+                autoOpen: settings.expandThinking === true,
             });
             thinkingPinnedRef.current = next.pinned;
             return next.expanded;
         });
-    }, [reasoningActive]);
+    }, [reasoningActive, settings.expandThinking]);
     useEffect(() => {
         modelSearchRef.current = modelSearch;
     }, [modelSearch]);
@@ -1463,6 +1502,8 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
         });
         // Cleanup on unmount
         return () => {
+            // Settle any prompt still on screen so its promise never hangs.
+            settlePendingPrompts();
             clearApprovalHandler();
             clearFormHandler();
             closeMcp();
@@ -1470,7 +1511,7 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
             stopAllProcesses();
             stopAllBackgroundJobs();
         };
-    }, [openApproval, openAsk]);
+    }, [openApproval, openAsk, settlePendingPrompts]);
     // Palette contents. Kept ahead of handleSubmit because Enter runs the highlighted row.
     // Command palette: prefix match on the name wins, keywords and the
     // description keep a search like "/key" finding "/provider".
@@ -1490,7 +1531,8 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
             default: return undefined;
         }
     };
-    const commandItems = commandMatches.map(({ item: cmd, indices }) => ({
+    const visibleCommandMatches = paletteDismissedText !== null && inputText === paletteDismissedText ? [] : commandMatches;
+    const commandItems = visibleCommandMatches.map(({ item: cmd, indices }) => ({
         id: cmd.name,
         label: cmd.name,
         description: cmd.description,
@@ -1540,7 +1582,7 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
     const variantItems = VARIANTS.map((variant) => ({
         id: variant.id,
         label: variant.label,
-        color: variant.color,
+        color: variantThemeColor(variant.id, theme),
         bold: true,
     }));
     // The CLI skip flag forces yolo at runtime; show it that way everywhere.
@@ -1562,6 +1604,11 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
             meta: settings.mouseClicks ? 'on' : 'off',
         },
         {
+            id: 'expandThinking',
+            label: 'Expand thinking while working',
+            meta: settings.expandThinking ? 'on' : 'off',
+        },
+        {
             id: 'approvalMode',
             label: 'Approval mode',
             section: 'Agent',
@@ -1581,9 +1628,9 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
     ];
     // Each row carries a live swatch painted with that palette's own colours;
     // DialogList renders it as an accent glyph on the palette background.
-    const themeItems = THEME_NAMES.map((name) => {
-        // getTheme resolves a registered custom palette, so its swatch shows the
-        // real colours instead of the placeholder stored in `themes.custom`.
+    // 'custom' appears only when a user theme file was actually registered.
+    const themeNames = selectableThemeNames();
+    const themeItems = themeNames.map((name) => {
         const palette = getTheme(name);
         return {
             id: name,
@@ -1609,7 +1656,7 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
         if (key === 'theme') {
             setSettingsIndex(null);
             setPicker('theme');
-            setPickerIndex(Math.max(0, THEME_NAMES.indexOf(settings.theme ?? 'black')));
+            setPickerIndex(Math.max(0, themeNames.indexOf((settings.theme ?? 'black'))));
             return;
         }
         if (key === 'statusLine') {
@@ -2292,7 +2339,7 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
                 setHelpMessage(null);
                 setSettingsIndex(null);
                 setPicker('theme');
-                setPickerIndex(Math.max(0, THEME_NAMES.indexOf(settings.theme ?? 'black')));
+                setPickerIndex(Math.max(0, themeNames.indexOf((settings.theme ?? 'black'))));
                 return true;
             case '/settings':
                 setHelpMessage(null);
@@ -2593,7 +2640,7 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
             return;
         }
         if (picker === 'theme') {
-            const name = THEME_NAMES[clampIndex(pickerIndex, THEME_NAMES.length)];
+            const name = themeNames[clampIndex(pickerIndex, themeNames.length)];
             if (name)
                 applyTheme(name);
             return;
@@ -2785,6 +2832,13 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
                     setInputText('');
                     setInputResetKey((prev) => prev + 1);
                 }
+                return;
+            }
+            // Unknown slash command: a typo must not burn a model turn. Keep the
+            // draft so the user can fix it. (Custom commands expand below.)
+            const isCustom = customCommands.some((command) => command.name.toLowerCase() === typed.replace(/^\//, '').toLowerCase());
+            if (!isCustom) {
+                showToast(`Unknown command ${typed} — type /help for commands`, 3000);
                 return;
             }
         }
@@ -3121,7 +3175,9 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
         ? thinkingBlockHeight(thinkingText, thinkingExpanded, columns, rows)
         : 0;
     const todoRows = todoPanelRows(todos, visibleTodos);
-    const helpRows = helpMessage ? helpMessage.split('\n').length + 3 : 0;
+    // Help is not rendered on dense (<10 row) terminals, so it must not be
+    // charged to the budget there either.
+    const helpRows = helpMessage && !dense ? helpMessage.split('\n').length + 3 : 0;
     const subAgentRows = showSubAgentPanel ? subAgentActivityRows(subAgentActivities) : 0;
     // Dialogue rows for the saved-transcript picker. Status colours come from the
     // active palette so the list matches every other themed surface.
@@ -3161,7 +3217,9 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
     // ── Non-modal strips directly above the composer ──────────────────────
     // Their rows are charged to the live-area budget so an open shortcut or log
     // panel can never push the composer off screen.
-    const hintRows = initialized && !dialogActive ? 1 : 0;
+    // Dense terminals (<10 rows) cannot afford the hint strip: the composer
+    // and footer must always fit, so the hint yields there.
+    const hintRows = initialized && !dialogActive && !dense ? 1 : 0;
     const queueCount = inboxRef.current.pending(session?.id ?? 'default').length;
     const hintText = (() => {
         try {
@@ -3243,21 +3301,27 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
         // Rows added by a grown composer beyond its single-line default.
         composer: Math.max(0, composerRows - 1),
     });
-    const maxStreamRows = Math.max(2, Math.min(MAX_LIVE_STREAM_ROWS, area.transcriptRows));
+    // The sheet renders inside the live column, so cap its lines to the rows
+    // the budget left after sibling strips — otherwise it pushes the composer
+    // off short terminals even though the budget "charged" for it.
+    const shownShortcutLines = shortcutRows > 0
+        ? shortcutLines.slice(0, Math.max(0, area.liveRows - hintRows - errorPanelRows - helpRows - todoRows - statusRows - 1))
+        : shortcutLines;
     const streamingIsDiff = isStreaming && looksLikeDiff(streamingText);
-    const liveStreamWidth = Math.max(1, columns - gutter * 2);
-    // Format the WHOLE reply, then clip only the view to its tail. Clipping the
-    // raw text first used to strip table headers and fence openers, so markdown
-    // only looked right after `done` when the full text was formatted again.
-    const liveStreamFullRows = wrappedRowCount(streamingText, liveStreamWidth);
-    const liveStreamTextRows = Math.min(liveStreamFullRows, maxStreamRows);
-    const liveStreamTrimRows = Math.max(0, liveStreamFullRows - liveStreamTextRows);
+    // Same width archived assistant cards use (paddingX 2 + scrollbar rail),
+    // so text never rewraps differently when the stream becomes a card.
+    const liveStreamWidth = Math.max(1, transcriptTextWidth(columns));
+    // The stream joins the transcript flow like any other card: no row cap and
+    // no negative-margin guessing. The flow window follows the newest output
+    // while text grows downward, and earlier lines stay scrollable. Rows come
+    // from measurement (LiveStreamEntry); the wrapped estimate only covers
+    // the first frames before the first measurement lands.
     const liveStreamRows = !isStreaming
         ? 0
-        : streamingIsDiff
-            ? Math.min(maxStreamRows, 10) + 4
-            : liveStreamTextRows + (dense ? 0 : 1);
-    const liveStreamNode = !isStreaming ? null : streamingIsDiff ? (_jsx(DiffView, { header: "Streaming diff", diff: clipToRows(streamingText, Math.max(2, maxStreamRows - 3), columns), maxRows: Math.max(2, maxStreamRows - 3) })) : (_jsx(Box, { height: liveStreamTextRows + (dense ? 0 : 1), overflow: "hidden", flexShrink: 0, children: _jsx(Box, { paddingX: gutter, paddingBottom: dense ? 0 : 1, marginTop: -liveStreamTrimRows, children: _jsxs(Text, { wrap: "wrap", children: [renderFormattedText(streamingText, liveStreamWidth, theme), _jsx(Text, { dimColor: true, children: "\u258D" })] }) }) }));
+        : liveStreamRowsMeasured > 0
+            ? liveStreamRowsMeasured
+            : wrappedRowCount(streamingText, liveStreamWidth) + (streamingIsDiff ? 4 : dense ? 0 : 1);
+    const liveStreamNode = !isStreaming ? null : streamingIsDiff ? (_jsx(LiveStreamEntry, { onMeasure: handleMeasureLiveStream, children: _jsx(DiffView, { header: "Streaming diff", diff: streamingText }) })) : (_jsx(LiveStreamEntry, { onMeasure: handleMeasureLiveStream, children: _jsx(Box, { paddingX: 2, paddingBottom: dense ? 0 : 1, children: _jsxs(Text, { wrap: "wrap", children: [renderFormattedText(streamingText, liveStreamWidth, theme), _jsx(Text, { dimColor: true, children: "\u258D" })] }) }) }));
     // Live rows join the flow only for the normal transcript. /find keeps its
     // result set to saved messages so a moving stream cannot change the matches.
     const liveItems = [];
@@ -3332,15 +3396,21 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
     // Rows for an item: live rows use their estimate (their content changes every
     // frame, so a cached measurement would lag a growing stream), while archived
     // items use the height Ink measured for them.
-    const sizedItems = searchMatches.map((item) => ({
-        item,
-        rows: resolveItemRows({
-            live: liveRowMap.get(item.id),
-            node: nodeHeight(item.node),
-            measured: measuredHeights[item.id],
-            fallback: fallbackItemRows(item.node),
-        }),
-    }));
+    const sizedItems = searchMatches.map((item) => {
+        const nodeMeasured = nodeHeight(item.node);
+        const idMeasured = measuredHeights[item.id];
+        return {
+            item,
+            rows: resolveItemRows({
+                live: liveRowMap.get(item.id),
+                node: nodeMeasured,
+                measured: idMeasured,
+                fallback: nodeMeasured === undefined && idMeasured === undefined
+                    ? estimateItemRows(item.node, columns)
+                    : fallbackItemRows(item.node),
+            }),
+        };
+    });
     // The transcript is one flow: archived messages followed by the live tail.
     const liveSized = liveItems.map((item) => ({
         id: item.id,
@@ -3358,7 +3428,11 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
     // window, otherwise the oldest row is unreachable (max used the full viewport
     // while the slice used viewport - pad).
     const TOP_PAD = 1;
-    const windowRows = Math.max(1, viewportRows - TOP_PAD);
+    // Symmetric breathing room below the newest text so the last line never
+    // sits flush against the hint strip / composer. Charged to the same
+    // window budget as the top pad, so the frame math stays exact.
+    const BOTTOM_PAD = 1;
+    const windowRows = Math.max(1, viewportRows - TOP_PAD - BOTTOM_PAD);
     const maxUserScroll = maxScrollOffset(transcriptRows, windowRows);
     const effectiveUserScroll = clampScroll(userScroll, maxUserScroll);
     // Only the rows inside the viewport are rendered. Ink's negative marginTop
@@ -3387,7 +3461,9 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
     // frame can survive underneath it, and text can never be painted below the
     // composer.
     const usedRows = visibleRowItems.reduce((total, entry) => total + entry.rows, 0) - trimTop;
-    const fillerRows = transcriptFillerRows(viewportRows, usedRows);
+    // Filler fills what is left of the WINDOW (viewport minus both pads):
+    // painted total is TOP_PAD + used + BOTTOM_PAD + filler = viewportRows.
+    const fillerRows = transcriptFillerRows(windowRows, usedRows);
     // Input handlers can fire faster than React re-renders (wheel bursts), so
     // keep the scroll position in a ref and clamp against the latest layout.
     const scrollStateRef = useRef({ userScroll: effectiveUserScroll, maxUserScroll });
@@ -3530,8 +3606,8 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
                 }
             }
             // The theme picker also accepts 1-5 as a direct pick.
-            if (picker === 'theme' && /^[1-9]$/.test(input) && Number(input) <= THEME_NAMES.length) {
-                const name = THEME_NAMES[Number(input) - 1];
+            if (picker === 'theme' && /^[1-9]$/.test(input) && Number(input) <= themeNames.length) {
+                const name = themeNames[Number(input) - 1];
                 if (name)
                     applyTheme(name);
                 return;
@@ -3545,7 +3621,7 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
                         : picker === 'subagents'
                             ? subagentRuns.length
                             : picker === 'theme'
-                                ? THEME_NAMES.length
+                                ? themeNames.length
                                 : picker === 'statusLine'
                                     ? STATUS_LINE_ITEMS.length
                                     : variantItems.length;
@@ -3679,6 +3755,9 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
                     setCommandIndex(0);
                     return;
                 }
+                // Never flip mode mid-turn: the running turn keeps its original mode.
+                if (loading)
+                    return;
                 const next = mode === 'build' ? 'plan' : 'build';
                 setMode(next);
                 showToast(next === 'plan' ? 'PLAN MODE — no file changes' : 'BUILD MODE', 0);
@@ -3821,14 +3900,7 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
                 scrollBy(-pageRows);
                 return;
             }
-            if (key.home) {
-                scrollTo(Number.MAX_SAFE_INTEGER);
-                return;
-            }
-            if (key.end) {
-                scrollTo(0);
-                return;
-            }
+            // Home/End belong to the composer caret (PromptInput owns them now).
         }
         // Esc clears an active /find transcript filter.
         if (key.escape && searchQuery) {
@@ -3841,10 +3913,15 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
             setHelpMessage(null);
             return;
         }
-        // Esc closes the slash palette.
-        if (key.escape && inputText.startsWith('/')) {
-            setInputText('');
-            setInputResetKey((prev) => prev + 1);
+        // Esc closes the `?` shortcut sheet without touching the draft.
+        if (key.escape && showShortcuts) {
+            setShowShortcuts(false);
+            return;
+        }
+        // Esc closes the slash palette but keeps the draft: it stays dismissed
+        // for this exact text and reopens as soon as the text changes.
+        if (key.escape && inputTextRef.current.startsWith('/') && commandItemsRef.current.length > 0) {
+            setPaletteDismissedText(inputTextRef.current);
             commandIndexRef.current = 0;
             setCommandIndex(0);
             return;
@@ -3978,13 +4055,13 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
             ? `${pendingAsk.request.questions.length} questions`
             : undefined, hint: (() => {
             const question = pendingAsk.request.questions[0];
-            return askPromptHint({
+            return askPromptHint(askHintArgs ?? {
                 typing: false,
                 hasOptions: Boolean(question?.options?.length),
                 canType: question?.allow_free_text !== false,
                 multiple: Boolean(question?.multiple),
             });
-        })(), columns: columns, compact: compactDialog, children: _jsx(AskPrompt, { questions: pendingAsk.request.questions, columns: compactDialog ? columns : dialogInner + 4, compact: dense || compactDialog, embedded: true, onRespond: (response) => settleAsk(response) }) })) : keyPrompt ? (_jsx(Dialog, { title: "API key", badge: keyPrompt.providerName, hint: keyPrompt.busy ? 'Checking key and fetching models…' : 'enter save · esc cancel', columns: columns, compact: compactDialog, children: _jsx(ApiKeyPrompt, { providerName: keyPrompt.providerName, path: keyPrompt.path, error: keyPrompt.error, busy: keyPrompt.busy, columns: compactDialog ? columns : dialogInner + 4, compact: dense || compactDialog, embedded: true, onSubmit: (value) => { void handleApiKeySubmit(value); } }) })) : settingsIndex !== null ? (_jsx(Dialog, { title: "Settings", badge: `${settingsIndex + 1}/${settingItems.length}`, hint: "\u2191\u2193 move \u00B7 enter toggle/open \u00B7 esc close", columns: columns, compact: compactDialog, children: _jsx(DialogList, { items: settingItems, selected: settingsIndex, maxVisible: paletteWindow, compact: compactDialog }) })) : picker === 'theme' ? (_jsx(Dialog, { title: "Theme", accentGlyph: "\u25C8", borderStyle: "square", badge: `${clampIndex(pickerIndex, themeItems.length) + 1}/${themeItems.length}`, hint: `↑↓ move · enter use · 1-${THEME_NAMES.length} pick · esc close`, columns: columns, compact: compactDialog, children: _jsx(DialogList, { items: themeItems, selected: clampIndex(pickerIndex, themeItems.length), maxVisible: paletteWindow, compact: compactDialog }) })) : picker === 'model' ? (_jsxs(Dialog, { title: "Select model", accentGlyph: "\u25C7", badge: modelProvider ? modelProvider.name : undefined, hint: "type to search \u00B7 \u2191\u2193 move \u00B7 enter use \u00B7 esc cancel", columns: columns, compact: compactDialog, children: [_jsxs(Box, { flexDirection: "row", overflow: "hidden", children: [_jsx(Text, { color: theme.dim, children: "search  " }), _jsx(Box, { flexShrink: 1, minWidth: 1, children: _jsxs(Text, { color: theme.text, wrap: "truncate-end", children: [modelSearch, _jsx(Text, { inverse: true, children: ' ' })] }) }), _jsx(Text, { color: theme.dim, children: `  ${modelItems.length}` })] }), (modelsLoading || modelNotice) && (_jsx(Text, { color: theme.dim, wrap: "truncate-end", children: modelsLoading
+        })(), columns: columns, compact: compactDialog, children: _jsx(AskPrompt, { questions: pendingAsk.request.questions, columns: compactDialog ? columns : dialogInner + 4, compact: dense || compactDialog, embedded: true, onHintState: handleAskHintState, onRespond: (response) => settleAsk(response) }) })) : keyPrompt ? (_jsx(Dialog, { title: "API key", badge: keyPrompt.providerName, hint: keyPrompt.busy ? 'Checking key and fetching models…' : 'enter save · esc cancel', columns: columns, compact: compactDialog, children: _jsx(ApiKeyPrompt, { providerName: keyPrompt.providerName, path: keyPrompt.path, error: keyPrompt.error, busy: keyPrompt.busy, columns: compactDialog ? columns : dialogInner + 4, compact: dense || compactDialog, embedded: true, onSubmit: (value) => { void handleApiKeySubmit(value); } }) })) : settingsIndex !== null ? (_jsx(Dialog, { title: "Settings", badge: `${settingsIndex + 1}/${settingItems.length}`, hint: "\u2191\u2193 move \u00B7 enter toggle/open \u00B7 esc close", columns: columns, compact: compactDialog, children: _jsx(DialogList, { items: settingItems, selected: settingsIndex, maxVisible: paletteWindow, compact: compactDialog }) })) : picker === 'theme' ? (_jsx(Dialog, { title: "Theme", accentGlyph: "\u25C8", borderStyle: "square", badge: `${clampIndex(pickerIndex, themeItems.length) + 1}/${themeItems.length}`, hint: `↑↓ move · enter use · 1-${themeItems.length} pick · esc close`, columns: columns, compact: compactDialog, children: _jsx(DialogList, { items: themeItems, selected: clampIndex(pickerIndex, themeItems.length), maxVisible: paletteWindow, compact: compactDialog }) })) : picker === 'model' ? (_jsxs(Dialog, { title: "Select model", accentGlyph: "\u25C7", badge: modelProvider ? modelProvider.name : undefined, hint: "type to search \u00B7 \u2191\u2193 move \u00B7 enter use \u00B7 esc cancel", columns: columns, compact: compactDialog, children: [_jsxs(Box, { flexDirection: "row", overflow: "hidden", children: [_jsx(Text, { color: theme.dim, children: "search  " }), _jsx(Box, { flexShrink: 1, minWidth: 1, children: _jsxs(Text, { color: theme.text, wrap: "truncate-end", children: [modelSearch, _jsx(Text, { inverse: true, children: ' ' })] }) }), _jsx(Text, { color: theme.dim, children: `  ${modelItems.length}` })] }), (modelsLoading || modelNotice) && (_jsx(Text, { color: theme.dim, wrap: "truncate-end", children: modelsLoading
                     ? `Fetching models${modelProvider ? ` · ${modelProvider.name}` : ''}…`
                     : modelNotice })), _jsx(DialogList, { items: modelItems, selected: selectedModelIndex, maxVisible: paletteWindow, empty: modelEmptyMessage, compact: compactDialog })] })) : picker === 'provider' ? (_jsx(Dialog, { title: "Select provider", accentGlyph: "\u25C7", badge: `${providerItems.length} available`, hint: "\u2191\u2193 move \u00B7 enter use \u00B7 esc cancel", columns: columns, compact: compactDialog, children: _jsx(DialogList, { items: providerItems, selected: clampIndex(pickerIndex, providerItems.length), maxVisible: paletteWindow, compact: compactDialog }) })) : picker === 'session' ? (_jsx(Dialog, { title: pendingSessionDelete ? 'Delete session?' : 'Select session', badge: pendingSessionDelete?.label, hint: pendingSessionDelete
             ? 'y delete permanently · n cancel'
@@ -3998,15 +4075,15 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
     // A dialog owns the full frame so its card floats on a clean canvas. This
     // can trigger Ink's full-repaint path while navigating, which is acceptable
     // for a modal that is not streaming.
-    return (_jsxs(Box, { flexDirection: "column", height: dialogActive ? rows : frameHeight, backgroundColor: theme.bg, overflow: "hidden", children: [!dialogActive && (_jsxs(Box, { flexDirection: "row", flexGrow: 1, flexShrink: 1, flexBasis: 0, minHeight: 1, overflow: "hidden", children: [_jsxs(Box, { ref: viewportRef, flexGrow: 1, flexShrink: 1, flexBasis: 0, minHeight: 1, overflow: "hidden", flexDirection: "column", backgroundColor: theme.bg, children: [restoringTranscript ? (_jsx(Box, { flexGrow: 1, flexDirection: "column", alignItems: "center", justifyContent: "center", children: _jsx(Text, { color: theme.dim, children: "Restoring session\u2026" }) })) : showSplash ? (_jsx(Box, { flexGrow: 1, flexDirection: "column", alignItems: "center", justifyContent: "center", children: columns >= SPLASH_LINES[0].length ? _jsx(Splash, {}) : null })) : (_jsxs(_Fragment, { children: [_jsx(Box, { height: TOP_PAD, flexShrink: 0 }), visibleItems.map((item, index) => index === 0 && trimTop > 0 ? (
+    return (_jsxs(Box, { flexDirection: "column", height: dialogActive ? rows : frameHeight, backgroundColor: theme.bg, overflow: "hidden", children: [!dialogActive && (_jsxs(Box, { flexDirection: "row", flexGrow: 1, flexShrink: 1, flexBasis: 0, minHeight: 1, overflow: "hidden", children: [_jsxs(Box, { ref: viewportRef, flexGrow: 1, flexShrink: 1, flexBasis: 0, minHeight: 1, overflow: "hidden", flexDirection: "column", backgroundColor: theme.bg, children: [restoringTranscript ? (_jsx(Box, { flexGrow: 1, flexDirection: "column", alignItems: "center", justifyContent: "center", children: _jsx(Text, { color: theme.dim, children: "Restoring session\u2026" }) })) : showSplash ? (_jsx(Box, { flexGrow: 1, flexDirection: "column", alignItems: "center", justifyContent: "center", children: columns >= SPLASH_LINES[0].length ? _jsx(Splash, {}) : null })) : (_jsxs(_Fragment, { children: [_jsx(Box, { height: TOP_PAD, flexShrink: 0, backgroundColor: theme.bg }), visibleItems.map((item, index) => index === 0 && trimTop > 0 ? (
                                     // First item is partly above the viewport. Trim its top rows
                                     // by shifting it up inside a clipped, fixed-height box. A
                                     // blank spacer here shows empty rows and shoves the item's
                                     // bottom off-screen. The wrapper is registered for clicks so
                                     // the yoga lookup still sees the clipped geometry.
-                                    _jsx(Box, { ref: (node) => registerEntryNode(item.id, node), height: Math.max(1, (visibleRowItems[0]?.rows ?? 1) - trimTop), overflow: "hidden", flexShrink: 0, children: _jsx(Box, { marginTop: -trimTop, flexShrink: 0, children: _jsx(StaticEntry, { item: item, columns: columns, onMeasure: handleMeasureItem }) }) }, item.id)) : (_jsx(StaticEntry, { item: item, columns: columns, onMeasure: handleMeasureItem, onRef: registerEntryNode }, item.id))), fillerRows > 0 && _jsx(Box, { height: fillerRows, flexShrink: 0 })] })), measuringTranscript && unmeasuredItems.length > 0 && (_jsx(Box, { height: 0, overflow: "hidden", position: "relative", width: "100%", flexShrink: 0, children: _jsx(Box, { position: "absolute", width: "100%", flexDirection: "column", children: unmeasuredItems.map((item) => (_jsx(StaticEntry, { item: item, columns: columns, onMeasure: handleMeasureItem }, `measure-${item.id}`))) }) }))] }), railLines.length > 0 && (_jsx(Box, { flexDirection: "column", flexShrink: 0, width: 1, overflow: "hidden", children: railLines.map((line, index) => (_jsx(Text, { color: line === SCROLLBAR_THUMB ? theme.muted : theme.border, children: line }, index))) }))] })), _jsxs(Box, { flexDirection: "column", width: "100%", backgroundColor: theme.bg, flexGrow: dialogActive ? 1 : 0, flexShrink: 1, minHeight: 0, overflow: "hidden", alignItems: dialogActive ? 'center' : undefined, justifyContent: dialogActive ? (rows >= 14 ? 'center' : 'flex-start') : undefined, children: [dialogActive ? dialog : (_jsxs(_Fragment, { children: [showUpdateNotice && (_jsx(Box, { height: 1, flexShrink: 0, paddingX: dense ? 0 : gutter, overflow: "hidden", children: _jsxs(Text, { wrap: "truncate-end", children: [_jsx(Text, { color: theme.info, children: "\u2B06 " }), _jsx(Text, { color: theme.muted, children: updateNotice })] }) })), mode === 'plan' && !hasCriticalPrompt && (_jsx(Box, { height: 1, flexShrink: 0, paddingX: dense ? 0 : gutter, overflow: "hidden", children: _jsxs(Text, { color: theme.info, bold: true, wrap: "truncate-end", children: [`PLAN MODE`, _jsx(Text, { color: theme.dim, children: ` · Tab for build · no file changes` })] }) })), searchQuery !== null && !hasCriticalPrompt && (_jsx(Box, { height: 1, flexShrink: 0, paddingX: dense ? 0 : gutter, overflow: "hidden", children: _jsx(Text, { color: theme.accent, wrap: "truncate-end", children: `${searchMatches.length} match${searchMatches.length === 1 ? '' : 'es'} for "${searchQuery}" · Esc clear` }) })), toast && !hasCriticalPrompt && !searchQuery && (_jsx(Box, { height: 1, flexShrink: 0, paddingX: dense ? 0 : gutter, overflow: "hidden", children: _jsx(Text, { color: theme.success, wrap: "truncate-end", children: toast }) })), helpMessage && !dense && !hasCriticalPrompt && (_jsx(Box, { paddingX: 2, children: _jsx(LeftBar, { color: theme.muted, marginTop: 1, marginBottom: 1, children: _jsx(Text, { wrap: "truncate-end", children: helpMessage }) }) })), !initialized && !error && _jsx(Text, { color: theme.dim, children: "Initializing..." }), initialized && !config && !hasCriticalPrompt && (_jsx(Box, { paddingX: gutter, children: _jsx(Text, { color: theme.info, wrap: "truncate-end", children: SETUP_HINT }) })), initialized && !hasCriticalPrompt && (_jsx(TodoPanel, { todos: todos, columns: columns, maxVisible: visibleTodos })), showSubAgentPanel && !hasCriticalPrompt && (_jsx(SubAgentActivity, { activities: subAgentActivities, columns: columns })), !hasCriticalPrompt && threadErrors.filter((threadError) => threadError.transient).map((threadError) => (_jsx(Box, { paddingX: 2, children: _jsx(LeftBar, { color: theme.muted, marginBottom: 1, children: _jsx(Text, { color: theme.muted, children: threadError.message }) }) }, `thread-error-${threadError.id}`)))] })), !picker && !keyPrompt && settingsIndex === null && initialized && !hasCriticalPrompt && inputText.startsWith('/') && (_jsx(Palette, { items: commandItems, selected: commandIndex, maxVisible: paletteWindow, query: inputText.trim(), columns: columns, hint: "\u2191\u2193 move \u00B7 tab complete \u00B7 enter run \u00B7 esc close" }))] }), showErrorPanel && !dialogActive && (_jsxs(Box, { flexDirection: "column", width: "100%", borderStyle: "single", borderColor: theme.border, paddingX: 1, flexShrink: 0, overflow: "hidden", children: [_jsx(Text, { color: theme.dim, bold: true, wrap: "truncate-end", children: `Recent logs · F12 close` }), errorLines.length === 0
+                                    _jsx(Box, { ref: (node) => registerEntryNode(item.id, node), height: Math.max(1, (visibleRowItems[0]?.rows ?? 1) - trimTop), overflow: "hidden", flexShrink: 0, children: _jsx(Box, { marginTop: -trimTop, flexShrink: 0, children: _jsx(StaticEntry, { item: item, columns: columns, onMeasure: handleMeasureItem }) }) }, item.id)) : (_jsx(StaticEntry, { item: item, columns: columns, onMeasure: handleMeasureItem, onRef: registerEntryNode }, item.id))), _jsx(Box, { height: BOTTOM_PAD, flexShrink: 0, backgroundColor: theme.bg }), fillerRows > 0 && _jsx(Box, { height: fillerRows, flexShrink: 0, backgroundColor: theme.bg })] })), measuringTranscript && unmeasuredItems.length > 0 && (_jsx(Box, { height: 0, overflow: "hidden", position: "relative", width: "100%", flexShrink: 0, children: _jsx(Box, { position: "absolute", width: "100%", flexDirection: "column", children: unmeasuredItems.map((item) => (_jsx(StaticEntry, { item: item, columns: columns, onMeasure: handleMeasureItem }, `measure-${item.id}`))) }) }))] }), railLines.length > 0 && (_jsx(Box, { flexDirection: "column", flexShrink: 0, width: 1, overflow: "hidden", children: railLines.map((line, index) => (_jsx(Text, { color: line === SCROLLBAR_THUMB ? theme.muted : theme.border, children: line }, index))) }))] })), _jsxs(Box, { flexDirection: "column", width: "100%", backgroundColor: theme.bg, flexGrow: dialogActive ? 1 : 0, flexShrink: 1, minHeight: 0, overflow: "hidden", alignItems: dialogActive ? 'center' : undefined, justifyContent: dialogActive ? (rows >= 14 ? 'center' : 'flex-start') : undefined, children: [dialogActive ? dialog : (_jsxs(_Fragment, { children: [showUpdateNotice && (_jsx(Box, { height: 1, flexShrink: 0, paddingX: dense ? 0 : gutter, overflow: "hidden", children: _jsxs(Text, { wrap: "truncate-end", children: [_jsx(Text, { color: theme.info, children: "\u2B06 " }), _jsx(Text, { color: theme.muted, children: updateNotice })] }) })), mode === 'plan' && !hasCriticalPrompt && (_jsx(Box, { height: 1, flexShrink: 0, paddingX: dense ? 0 : gutter, overflow: "hidden", children: _jsxs(Text, { color: theme.info, bold: true, wrap: "truncate-end", children: [`PLAN MODE`, _jsx(Text, { color: theme.dim, children: ` · Tab for build · no file changes` })] }) })), searchQuery !== null && !hasCriticalPrompt && (_jsx(Box, { height: 1, flexShrink: 0, paddingX: dense ? 0 : gutter, overflow: "hidden", children: _jsx(Text, { color: theme.accent, wrap: "truncate-end", children: `${searchMatches.length} match${searchMatches.length === 1 ? '' : 'es'} for "${searchQuery}" · Esc clear` }) })), toast && !hasCriticalPrompt && !searchQuery && (_jsx(Box, { height: 1, flexShrink: 0, paddingX: dense ? 0 : gutter, overflow: "hidden", children: _jsx(Text, { color: theme.success, wrap: "truncate-end", children: toast }) })), helpMessage && !dense && !hasCriticalPrompt && (_jsx(Box, { paddingX: 2, children: _jsx(LeftBar, { color: theme.muted, marginTop: 1, marginBottom: 1, children: _jsx(Text, { wrap: "truncate-end", children: helpMessage }) }) })), !initialized && !error && _jsx(Text, { color: theme.dim, children: "Initializing..." }), initialized && !config && !hasCriticalPrompt && (_jsx(Box, { paddingX: gutter, children: _jsx(Text, { color: theme.info, wrap: "truncate-end", children: SETUP_HINT }) })), initialized && !hasCriticalPrompt && (_jsx(TodoPanel, { todos: todos, columns: columns, maxVisible: visibleTodos })), showSubAgentPanel && !hasCriticalPrompt && (_jsx(SubAgentActivity, { activities: subAgentActivities, columns: columns })), !hasCriticalPrompt && threadErrors.filter((threadError) => threadError.transient).map((threadError) => (_jsx(Box, { paddingX: 2, children: _jsx(LeftBar, { color: theme.muted, marginBottom: 1, children: _jsx(Text, { color: theme.muted, children: threadError.message }) }) }, `thread-error-${threadError.id}`)))] })), !picker && !keyPrompt && settingsIndex === null && initialized && !hasCriticalPrompt && inputText.startsWith('/') && (_jsx(Palette, { items: commandItems, selected: commandIndex, maxVisible: paletteWindow, query: inputText.trim(), columns: columns, hint: "\u2191\u2193 move \u00B7 tab complete \u00B7 enter run \u00B7 esc close" }))] }), showErrorPanel && !dialogActive && (_jsxs(Box, { flexDirection: "column", width: "100%", borderStyle: "single", borderColor: theme.border, paddingX: 1, flexShrink: 0, overflow: "hidden", children: [_jsx(Text, { color: theme.dim, bold: true, wrap: "truncate-end", children: `Recent logs · F12 close` }), errorLines.length === 0
                         ? _jsx(Text, { color: theme.dim, wrap: "truncate-end", children: "No log entries yet." })
-                        : errorLines.map((line, index) => (_jsx(Text, { color: theme.dim, wrap: "truncate-end", children: line }, index)))] })), shortcutLines.length > 0 && (_jsx(Box, { flexDirection: "column", width: "100%", paddingX: dense ? 0 : gutter, marginBottom: 1, flexShrink: 0, overflow: "hidden", children: shortcutLines.map((line, index) => (_jsx(Text, { color: theme.dim, wrap: "truncate-end", children: line }, index))) })), hintRows > 0 && (_jsx(Box, { height: 1, width: "100%", flexShrink: 0, paddingX: dense ? 0 : gutter, overflow: "hidden", children: _jsx(Text, { color: theme.dim, wrap: "truncate-end", children: hintLine }) })), initialized && !dialogActive && (_jsxs(Box, { flexDirection: "column", width: "100%", backgroundColor: theme.bg, alignItems: "center", flexShrink: 0, overflow: "hidden", children: [busy && !hasCriticalPrompt ? (_jsx(Box, { width: layout.inputWidth, backgroundColor: theme.bg, flexShrink: 0, children: _jsx(LiveStatus, { columns: layout.inputWidth, activity: liveActivity, tool: activeTool, elapsedMs: busyElapsedMs, tps: decodeTps, frame: spinnerFrame, animate: animationsEnabled, gutter: 1 }) })) : null, _jsxs(Box, { flexDirection: "row", width: layout.inputWidth, backgroundColor: theme.surface, paddingY: dense ? 0 : 1, paddingLeft: 1, flexShrink: 0, children: [_jsx(Box, { borderStyle: "bold", borderTop: false, borderRight: false, borderBottom: false, borderLeftColor: inputFocused ? theme.accent : theme.border, paddingRight: 1, height: composerRows, flexShrink: 0 }), _jsx(Box, { flexGrow: 1, minWidth: 1, paddingRight: 2, height: composerRows, overflow: "hidden", children: _jsx(PromptInput, { value: inputText, onChange: (value) => {
+                        : errorLines.map((line, index) => (_jsx(Text, { color: theme.dim, wrap: "truncate-end", children: line }, index)))] })), shortcutLines.length > 0 && (_jsxs(Box, { flexDirection: "column", width: "100%", paddingX: dense ? 0 : gutter, marginBottom: 1, flexShrink: 0, overflow: "hidden", children: [shownShortcutLines.map((line, index) => (_jsx(Text, { color: theme.dim, wrap: "truncate-end", children: line }, index))), shortcutLines.length > shownShortcutLines.length && (_jsx(Text, { color: theme.dim, wrap: "truncate-end", children: `… ${shortcutLines.length - shownShortcutLines.length} more — esc closes` }))] })), hintRows > 0 && (_jsx(Box, { height: 1, width: "100%", flexShrink: 0, paddingX: dense ? 0 : gutter, overflow: "hidden", children: _jsx(Text, { color: theme.dim, wrap: "truncate-end", children: hintLine }) })), initialized && !dialogActive && (_jsxs(Box, { flexDirection: "column", width: "100%", backgroundColor: theme.bg, alignItems: "center", flexShrink: 0, overflow: "hidden", children: [busy && !hasCriticalPrompt ? (_jsx(Box, { width: layout.inputWidth, backgroundColor: theme.bg, flexShrink: 0, children: _jsx(LiveStatus, { columns: layout.inputWidth, activity: liveActivity, tool: activeTool, elapsedMs: busyElapsedMs, tps: decodeTps, frame: spinnerFrame, animate: animationsEnabled, gutter: 1 }) })) : null, _jsxs(Box, { flexDirection: "row", width: layout.inputWidth, backgroundColor: theme.surface, paddingY: dense ? 0 : 1, paddingLeft: 1, flexShrink: 0, children: [_jsx(Box, { borderStyle: "bold", borderTop: false, borderRight: false, borderBottom: false, borderLeftColor: inputFocused ? theme.accent : theme.border, paddingRight: 1, height: composerRows, flexShrink: 0 }), _jsx(Box, { flexGrow: 1, minWidth: 1, paddingRight: 2, height: composerRows, overflow: "hidden", children: _jsx(PromptInput, { value: inputText, onChange: (value) => {
                                         // The `?` key toggles the shortcut sheet; ignore PromptInput's
                                         // copy of that keystroke so it is not inserted twice.
                                         if (shortcutGuardRef.current) {
@@ -4035,7 +4112,7 @@ const AppContent = ({ dangerouslySkipPermissions = false, logLevel, sessionId, u
                                             : commonPrefix(matches);
                                         const applied = applyMention(value, mention, replacement);
                                         return { value: applied.text, cursor: applied.cursor };
-                                    } }, inputResetKey) }), layout.showSubmitHint && (_jsx(Box, { paddingRight: 1, height: composerRows, flexShrink: 0, alignItems: "flex-end", children: _jsx(Text, { color: theme.dim, children: '↵' }) }))] })] })), initialized && !dialogActive && (_jsx(UsageDisplay, { usage: lastUsage ?? null, totalCost: totalCost, modelLabel: modelLabel, variantLabel: chosenVariant.label, variantColor: chosenVariant.color, tps: decodeTps, folder: folderName, branch: gitBranch, contextTokens: lastUsage?.contextTokens, contextWindow: lastUsage?.contextWindow ?? getModelPaletteInfo(config?.provider ?? '', config?.model ?? '')?.contextWindow, busy: false, tool: null, frame: spinnerFrame, compact: !layout.showFullFooter, gutter: gutter, dense: dense, segments: settings.statusLine ?? STATUS_LINE_ITEMS }))] }));
+                                    } }, inputResetKey) }), layout.showSubmitHint && (_jsx(Box, { paddingRight: 1, height: composerRows, flexShrink: 0, alignItems: "flex-end", children: _jsx(Text, { color: theme.dim, children: '↵' }) }))] })] })), initialized && !dialogActive && (_jsx(UsageDisplay, { usage: lastUsage ?? null, totalCost: totalCost, modelLabel: modelLabel, variantLabel: chosenVariant.label, variantColor: variantThemeColor(chosenVariant.id, theme), tps: decodeTps, folder: folderName, branch: gitBranch, contextTokens: lastUsage?.contextTokens, contextWindow: lastUsage?.contextWindow ?? getModelPaletteInfo(config?.provider ?? '', config?.model ?? '')?.contextWindow, busy: false, tool: null, frame: spinnerFrame, compact: !layout.showFullFooter, gutter: gutter, dense: dense, segments: settings.statusLine ?? STATUS_LINE_ITEMS }))] }));
 };
 /**
  * Owns the UI settings so the selected palette can be published to the whole

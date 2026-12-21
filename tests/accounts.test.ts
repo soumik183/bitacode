@@ -138,7 +138,7 @@ test('invalid slugs and missing credentials are rejected', () => {
   withTempHome(() => {
     const invalidInputs = [
       { provider: 'bad provider', label: 'work', apiKey: 'sk' },
-      { provider: 'openai', label: 'bad label!', apiKey: 'sk' },
+      { provider: 'openai', label: '   ', apiKey: 'sk' },
       { provider: 'openai', label: 'work' },
       { provider: 'openai', label: 'work', apiKey: '' },
       { provider: 'openai', label: 'work', headers: {} },
