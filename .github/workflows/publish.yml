@@ -42,11 +42,18 @@ jobs:
         run: |
           NAME=$(node -p "require('./package.json').name")
           VERSION=$(node -p "require('./package.json').version")
-          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
-            echo "$NAME@$VERSION is already on npm; bumping patch."
-            npm version patch --no-git-tag-version >/dev/null
-            VERSION=$(node -p "require('./package.json').version")
-          fi
+          # Loop: the checked-in version can lag the registry by more than one
+          # patch (the in-run bump is never committed back), which used to
+          # land on an already-published version and fail with 403.
+          for i in 1 2 3 4 5; do
+            if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+              echo "$NAME@$VERSION is already on npm; bumping patch."
+              npm version patch --no-git-tag-version >/dev/null
+              VERSION=$(node -p "require('./package.json').version")
+            else
+              break
+            fi
+          done
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       # The only gates: types, tests, lint, and a clean build.
